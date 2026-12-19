@@ -1,0 +1,48 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    name: Build and unit tests
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Show Xcode version
+        run: xcodebuild -version
+
+      - name: Build
+        run: >-
+          xcodebuild -project Rastro.xcodeproj -scheme Rastro -configuration Debug
+          -derivedDataPath build/DerivedData build
+
+      # UI tests take over the keyboard and screen, so CI runs unit tests only.
+      - name: Unit tests
+        run: >-
+          xcodebuild -project Rastro.xcodeproj -scheme Rastro
+          -derivedDataPath build/DerivedData -resultBundlePath build/UnitTests.xcresult
+          test -only-testing:RastroTests
+
+      - name: Upload test results
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unit-test-results
+          path: build/UnitTests.xcresult
+          if-no-files-found: ignore
+          retention-days: 7

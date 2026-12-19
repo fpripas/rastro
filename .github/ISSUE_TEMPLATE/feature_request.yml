@@ -1,0 +1,36 @@
+name: Feature request
+description: Suggest an idea or improvement for Rastro.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Rastro keeps a deliberately small scope. Before proposing a feature, please read the "Out of scope for v0.1" section of SPEC.md and the roadmap in ROADMAP.md.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem would this solve?
+      description: Describe what you are trying to do and why it is hard today.
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: Proposed solution
+      description: How you imagine it working, including keyboard access if relevant.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Other approaches or workarounds you have tried.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checks
+      options:
+        - label: I searched existing issues and this has not been requested yet.
+          required: true
+        - label: This fits Rastro's principles. It needs no accounts, telemetry, network requests, background indexing or writes to the files being browsed.
+          required: true
