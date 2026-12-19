@@ -66,5 +66,9 @@ Arrow and Return shortcuts apply while the file list has focus.
 ## Contributing
 Ideas, bug reports and focused contributions are welcome. Read the specification and contributor guidelines before proposing features. The guiding rule: keep Rastro simple, fast and non-invasive.
 
+- [How to contribute](CONTRIBUTING.md)
+- [Code of conduct](CODE_OF_CONDUCT.md)
+- [Reporting a security vulnerability](SECURITY.md)
+
 ## License
 [MIT](LICENSE).
