@@ -24,16 +24,6 @@ enum PathFormatting {
         return "/" + components.joined(separator: "/")
     }
 
-    /// A shorter form for display only, with the home folder written as "~".
-    static func abbreviatedPath(of url: URL, home: URL = FileManager.default.homeDirectoryForCurrentUser) -> String {
-        let path = absolutePath(of: url)
-        let homePath = absolutePath(of: home)
-        if path == homePath { return "~" }
-        if homePath != "/", path.hasPrefix(homePath + "/") {
-            return "~" + path.dropFirst(homePath.count)
-        }
-        return path
-    }
 }
 
 extension URL {

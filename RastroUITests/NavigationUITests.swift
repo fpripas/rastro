@@ -30,10 +30,9 @@ final class NavigationUITests: XCTestCase {
         app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", value, value)).firstMatch
     }
 
-    /// The window title carries the folder name, then the path as subtitle.
+    /// The window title is the current folder's name, with no path subtitle.
     private func assertFolder(_ name: String, file: StaticString = #filePath, line: UInt = #line) {
-        let title = app.windows.firstMatch.title
-        XCTAssertTrue(title == name || title.hasPrefix(name + " – "), "window title \(title)", file: file, line: line)
+        XCTAssertEqual(app.windows.firstMatch.title, name, file: file, line: line)
     }
 
     private func screenshot(_ name: String) {

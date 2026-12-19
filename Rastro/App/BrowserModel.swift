@@ -111,10 +111,6 @@ final class BrowserModel: FileTreeControllerDelegate {
         }
     }
 
-    var subtitle: String {
-        scope.folderURL.map { PathFormatting.abbreviatedPath(of: $0, home: homeURL) } ?? ""
-    }
-
     /// What the preview and inspector describe: the selection, or the current folder.
     var target: URL? { selection ?? scope.folderURL }
 

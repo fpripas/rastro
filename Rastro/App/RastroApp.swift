@@ -10,6 +10,8 @@ struct RastroApp: App {
                 .frame(minWidth: 720, minHeight: 420)
         }
         .defaultSize(width: 1200, height: 760)
+        // One slim toolbar row: navigation buttons and the folder name share it.
+        .windowToolbarStyle(.unifiedCompact(showsTitle: true))
         .commands { RastroCommands(model: model) }
     }
 }

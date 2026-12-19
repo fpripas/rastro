@@ -52,7 +52,7 @@ struct BrowserModelNavigationTests {
         let model = makeModel()
         model.goHome()
         #expect(model.scope == .folder(URL(filePath: "/Users/someone")))
-        #expect(model.subtitle == "~")
+        #expect(model.title == "someone")
     }
 
     @Test func hiddenFilesPreferenceIsStoredInAppDefaults() {

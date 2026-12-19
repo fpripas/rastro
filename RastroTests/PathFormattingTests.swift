@@ -23,13 +23,6 @@ struct PathFormattingTests {
         #expect(PathFormatting.absolutePath(of: URL(filePath: path, directoryHint: .isDirectory)) == path)
     }
 
-    @Test func abbreviatesOnlyTheHomeFolder() {
-        let home = URL(filePath: "/Users/someone", directoryHint: .isDirectory)
-        #expect(PathFormatting.abbreviatedPath(of: URL(filePath: "/Users/someone/Dev"), home: home) == "~/Dev")
-        #expect(PathFormatting.abbreviatedPath(of: URL(filePath: "/Users/someone2/Dev"), home: home) == "/Users/someone2/Dev")
-        #expect(PathFormatting.abbreviatedPath(of: home, home: home) == "~")
-    }
-
     @Test func descendantUsesComponentsNotStringPrefixes() {
         let root = URL(filePath: "/tmp/project")
         #expect(URL(filePath: "/tmp/project/src/a.swift").isDescendant(of: root))
