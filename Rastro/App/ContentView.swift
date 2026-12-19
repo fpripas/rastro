@@ -17,7 +17,6 @@ struct ContentView: View {
                 }
         }
         .navigationTitle(model.title)
-        .navigationSubtitle(model.subtitle)
         .toolbar {
             ToolbarItemGroup(placement: .navigation) {
                 Button { model.goBack() } label: { Label("Back", systemImage: "chevron.backward") }
