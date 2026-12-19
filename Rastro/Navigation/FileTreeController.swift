@@ -1,0 +1,484 @@
+import AppKit
+
+@MainActor
+protocol FileTreeControllerDelegate: AnyObject {
+    func fileTree(_ tree: FileTreeController, didSelect url: URL?)
+    func fileTree(_ tree: FileTreeController, didOpenFolder url: URL)
+    func fileTreeDidRequestPreviewFocus(_ tree: FileTreeController)
+    func fileTreeDidRequestParent(_ tree: FileTreeController)
+    func fileTreeDidRequestBack(_ tree: FileTreeController)
+    func fileTreeDidRequestForward(_ tree: FileTreeController)
+}
+
+/// Owns the navigation outline: lazy, asynchronous folder loading, live updates for visible
+/// folders, the hidden-file filter, and restoring expansion/selection across navigation.
+@MainActor
+final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate {
+    weak var delegate: FileTreeControllerDelegate?
+
+    let outlineView = FileOutlineView()
+    let scrollView = NSScrollView()
+
+    private(set) var scope: Scope = .locations
+    private(set) var root: FileNode
+    private var locations: [Location] = []
+    private(set) var showsHiddenFiles = false
+
+    private var pendingExpansion: Set<String> = []
+    private var pendingSelection: String?
+    private var suppressSelectionCallbacks = 0
+    private var isRestoringExpansion = false
+
+    private var watchers: [String: FileSystemWatcher] = [:]
+    private var refreshTasks: [String: Task<Void, Never>] = [:]
+    static let maximumWatchers = 512
+    static let refreshDelay: Duration = .milliseconds(150)
+    static let loadingRowDelay: Duration = .milliseconds(250)
+
+    override init() {
+        root = FileNode(kind: .root, item: FileItem(url: URL(filePath: "/"), name: "", isDirectory: true))
+        super.init()
+        let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("name"))
+        column.isEditable = false
+        column.resizingMask = .autoresizingMask
+        outlineView.addTableColumn(column)
+        outlineView.outlineTableColumn = column
+        outlineView.headerView = nil
+        outlineView.style = .sourceList
+        outlineView.rowSizeStyle = .default
+        outlineView.allowsMultipleSelection = false
+        outlineView.allowsEmptySelection = true
+        outlineView.columnAutoresizingStyle = .firstColumnOnlyAutoresizingStyle
+        outlineView.autoresizesOutlineColumn = false
+        outlineView.backgroundColor = .clear
+        outlineView.setAccessibilityLabel(String(localized: "Files"))
+        outlineView.dataSource = self
+        outlineView.delegate = self
+        outlineView.target = self
+        outlineView.doubleAction = #selector(doubleClicked(_:))
+        outlineView.onReturn = { [weak self] row in self?.activate(row: row) }
+        outlineView.onParent = { [weak self] in self.map { $0.delegate?.fileTreeDidRequestParent($0) } }
+        outlineView.onBack = { [weak self] in self.map { $0.delegate?.fileTreeDidRequestBack($0) } }
+        outlineView.onForward = { [weak self] in self.map { $0.delegate?.fileTreeDidRequestForward($0) } }
+
+        scrollView.documentView = outlineView
+        scrollView.hasVerticalScroller = true
+        scrollView.hasHorizontalScroller = false
+        scrollView.autohidesScrollers = true
+        scrollView.drawsBackground = false
+    }
+
+    // MARK: Public API
+
+    var selectedURL: URL? {
+        guard let node = outlineView.item(atRow: outlineView.selectedRow) as? FileNode, !node.isMessage else { return nil }
+        return node.item.url
+    }
+
+    /// URLs of expanded folders in the visible tree, outermost first.
+    func expandedURLs() -> [URL] {
+        var result: [URL] = []
+        func visit(_ node: FileNode) {
+            for child in node.displayChildren where !child.isMessage && outlineView.isItemExpanded(child) {
+                result.append(child.item.url)
+                visit(child)
+            }
+        }
+        visit(root)
+        return result
+    }
+
+    func setLocations(_ newLocations: [Location]) {
+        locations = newLocations
+        guard case .locations = scope else { return }
+        let existing = Dictionary(root.children?.map { ($0.item.id, $0) } ?? [], uniquingKeysWith: { first, _ in first })
+        root.children = newLocations.map { location in
+            if let node = existing[location.id], case .location(let old) = node.kind, old == location { return node }
+            return FileNode(kind: .location(location), item: location.item, parent: root)
+        }
+        updateDisplay(of: root)
+    }
+
+    /// Re-roots the outline. Expansion and selection are restored as folders finish loading.
+    func setScope(_ newScope: Scope, selecting selection: URL?, expanded: [URL]) {
+        stopAllWork(in: root)
+        scope = newScope
+        pendingExpansion = Set(expanded.map(\.pathKey))
+        pendingSelection = selection?.pathKey
+
+        withSuppressedSelectionCallbacks {
+            outlineView.deselectAll(nil)
+            switch newScope {
+            case .locations:
+                root = FileNode(kind: .root, item: FileItem(url: URL(filePath: "/"), name: String(localized: "Locations"), isDirectory: true))
+                root.children = locations.map { FileNode(kind: .location($0), item: $0.item, parent: root) }
+                root.displayChildren = root.children ?? []
+            case .folder(let url):
+                root = FileNode(kind: .root, item: FileItem(url: url, name: url.lastPathComponent, isDirectory: true))
+            }
+            outlineView.reloadData()
+        }
+        outlineView.scroll(.zero)
+
+        if case .folder = newScope {
+            load(root, isRefresh: false)
+        } else {
+            processPending(in: root)
+        }
+    }
+
+    func setShowsHiddenFiles(_ show: Bool) {
+        guard show != showsHiddenFiles else { return }
+        showsHiddenFiles = show
+        let selected = selectedURL
+        var nodes: [FileNode] = [root]
+        while let node = nodes.popLast() {
+            guard node.children != nil else { continue }
+            updateDisplay(of: node)
+            nodes.append(contentsOf: node.displayChildren.filter { outlineView.isItemExpanded($0) })
+        }
+        if let selected, selectedURL?.pathKey != selected.pathKey {
+            delegate?.fileTree(self, didSelect: selectedURL)
+        }
+    }
+
+    /// Selects the row for `url` when it is visible; otherwise selects it once it loads.
+    func select(_ url: URL?) {
+        guard let url else {
+            pendingSelection = nil
+            withSuppressedSelectionCallbacks { outlineView.deselectAll(nil) }
+            return
+        }
+        if let node = visibleNode(for: url.pathKey) {
+            select(node, notify: false)
+        } else {
+            pendingSelection = url.pathKey
+        }
+    }
+
+    func focus() {
+        outlineView.window?.makeFirstResponder(outlineView)
+    }
+
+    var isFocused: Bool {
+        outlineView.window?.firstResponder === outlineView
+    }
+
+    // MARK: Loading
+
+    private func load(_ node: FileNode, isRefresh: Bool) {
+        guard node.isExpandable, !node.isMessage else { return }
+        node.loadGeneration += 1
+        let generation = node.loadGeneration
+        node.isLoading = true
+        let url = node.item.url
+        let checksLoop = node.item.isSymbolicLink
+        let ancestorURLs = checksLoop ? node.ancestors.filter { $0.kind.isListable }.map(\.item.url) : []
+
+        if !isRefresh && node.children == nil {
+            Task { [weak self, weak node] in
+                try? await Task.sleep(for: Self.loadingRowDelay)
+                guard let self, let node, node.isLoading, node.loadGeneration == generation, node.children == nil else { return }
+                node.showsLoadingRow = true
+                self.updateDisplay(of: node)
+            }
+        }
+
+        Task { [weak self, weak node] in
+            let result = await Task.detached(priority: .userInitiated) { () -> Result<[FileItem], DirectoryReadError> in
+                if checksLoop {
+                    // A link that resolves to one of its own ancestors would expand forever.
+                    let target = url.resolvingSymlinksInPath().pathKey
+                    if ancestorURLs.contains(where: { $0.resolvingSymlinksInPath().pathKey == target }) {
+                        return .failure(.other(String(localized: "Link to an enclosing folder; not expanded.")))
+                    }
+                }
+                do { return .success(try DirectoryReader.contents(of: url)) } catch { return .failure(DirectoryReadError(error)) }
+            }.value
+            guard let self, let node, node.loadGeneration == generation else { return }
+            self.apply(result, to: node)
+        }
+    }
+
+    private func apply(_ result: Result<[FileItem], DirectoryReadError>, to node: FileNode) {
+        node.isLoading = false
+        node.showsLoadingRow = false
+        var changed: [FileNode] = []
+        switch result {
+        case .success(let items):
+            node.errorMessage = nil
+            let existing = Dictionary(node.children?.map { ($0.item.id, $0) } ?? [], uniquingKeysWith: { first, _ in first })
+            let newChildren = items.map { item -> FileNode in
+                if let old = existing[item.id] {
+                    if !old.item.hasSameMetadata(as: item) {
+                        old.item = item
+                        changed.append(old)
+                    }
+                    return old
+                }
+                return FileNode(kind: .entry, item: item, parent: node)
+            }
+            let kept = Set(newChildren.map(ObjectIdentifier.init))
+            for old in node.children ?? [] where !kept.contains(ObjectIdentifier(old)) {
+                stopAllWork(in: old)
+            }
+            node.children = newChildren
+        case .failure(let error):
+            if error == .cancelled { return }
+            for old in node.children ?? [] { stopAllWork(in: old) }
+            node.children = []
+            node.errorMessage = error.message
+        }
+        updateDisplay(of: node, changed: changed)
+        if node === root || outlineView.isItemExpanded(node) {
+            watch(node)
+        }
+        processPending(in: node)
+    }
+
+    private func displayChildren(for node: FileNode) -> [FileNode] {
+        if let message = node.errorMessage { return [node.messageNode(message)] }
+        guard let children = node.children else {
+            return node.showsLoadingRow ? [node.messageNode(String(localized: "Loading…"))] : []
+        }
+        if case .locations = scope, node === root { return children }
+        return showsHiddenFiles ? children : children.filter { !$0.item.isHidden }
+    }
+
+    /// Applies a node's new children to the outline with minimal row changes, so expansion,
+    /// selection and scroll position survive refreshes.
+    private func updateDisplay(of node: FileNode, changed: [FileNode] = []) {
+        let old = node.displayChildren
+        let new = displayChildren(for: node)
+        node.displayChildren = new
+        let parentItem: Any? = node === root ? nil : node
+
+        if node !== root && !outlineView.isItemExpanded(node) {
+            outlineView.reloadItem(node, reloadChildren: true)
+            return
+        }
+
+        let oldIDs = old.map(ObjectIdentifier.init)
+        let newIDs = new.map(ObjectIdentifier.init)
+        let newSet = Set(newIDs)
+        let oldSet = Set(oldIDs)
+        let selectedBefore = selectedURL
+
+        if oldIDs != newIDs {
+            if oldIDs.filter(newSet.contains) != newIDs.filter(oldSet.contains) {
+                // Relative order changed (rare: an item became a folder). Reload this level.
+                withSuppressedSelectionCallbacks {
+                    outlineView.reloadItem(parentItem, reloadChildren: true)
+                    restoreExpansion(in: node)
+                    if let selectedBefore, let row = visibleNode(for: selectedBefore.pathKey).map(outlineView.row(forItem:)), row >= 0 {
+                        outlineView.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+                    }
+                }
+            } else {
+                let removed = IndexSet(old.indices.filter { !newSet.contains(oldIDs[$0]) })
+                let inserted = IndexSet(new.indices.filter { !oldSet.contains(newIDs[$0]) })
+                withSuppressedSelectionCallbacks {
+                    outlineView.beginUpdates()
+                    if !removed.isEmpty { outlineView.removeItems(at: removed, inParent: parentItem, withAnimation: []) }
+                    if !inserted.isEmpty { outlineView.insertItems(at: inserted, inParent: parentItem, withAnimation: []) }
+                    outlineView.endUpdates()
+                }
+                for index in inserted where new[index].isExpanded && new[index].isExpandable {
+                    expandRestoring(new[index])
+                }
+            }
+        }
+        for node in changed where newSet.contains(ObjectIdentifier(node)) {
+            outlineView.reloadItem(node, reloadChildren: false)
+        }
+        if selectedURL?.pathKey != selectedBefore?.pathKey {
+            delegate?.fileTree(self, didSelect: selectedURL)
+        }
+    }
+
+    private func restoreExpansion(in node: FileNode) {
+        for child in node.displayChildren where child.isExpanded && child.isExpandable {
+            expandRestoring(child)
+            restoreExpansion(in: child)
+        }
+    }
+
+    private func expandRestoring(_ node: FileNode) {
+        let wasRestoring = isRestoringExpansion
+        isRestoringExpansion = true
+        outlineView.expandItem(node)
+        isRestoringExpansion = wasRestoring
+    }
+
+    private func processPending(in node: FileNode) {
+        for child in node.displayChildren where !child.isMessage {
+            let key = child.item.id
+            if child.isExpandable, pendingExpansion.remove(key) != nil {
+                outlineView.expandItem(child)
+            }
+            if pendingSelection == key {
+                pendingSelection = nil
+                select(child, notify: true)
+            }
+        }
+    }
+
+    private func select(_ node: FileNode, notify: Bool) {
+        let row = outlineView.row(forItem: node)
+        guard row >= 0 else { return }
+        withSuppressedSelectionCallbacks {
+            outlineView.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+        }
+        outlineView.scrollRowToVisible(row)
+        if notify { delegate?.fileTree(self, didSelect: node.item.url) }
+    }
+
+    private func visibleNode(for key: String) -> FileNode? {
+        for row in 0..<outlineView.numberOfRows {
+            if let node = outlineView.item(atRow: row) as? FileNode, !node.isMessage, node.item.id == key { return node }
+        }
+        return nil
+    }
+
+    // MARK: Watching
+
+    private func watch(_ node: FileNode) {
+        let key = node.item.id
+        guard watchers[key] == nil, watchers.count < Self.maximumWatchers, node.errorMessage == nil else { return }
+        watchers[key] = FileSystemWatcher(url: node.item.url) { [weak self, weak node] in
+            guard let self, let node else { return }
+            self.scheduleRefresh(of: node)
+        }
+    }
+
+    private func scheduleRefresh(of node: FileNode) {
+        let key = node.item.id
+        refreshTasks[key]?.cancel()
+        refreshTasks[key] = Task { [weak self, weak node] in
+            try? await Task.sleep(for: Self.refreshDelay)
+            guard !Task.isCancelled, let self, let node else { return }
+            self.refreshTasks[key] = nil
+            // Re-arm: the folder may have been replaced, and events are coalesced.
+            self.watchers.removeValue(forKey: key)?.cancel()
+            self.load(node, isRefresh: true)
+        }
+    }
+
+    private func stopWatching(subtree node: FileNode) {
+        var nodes = [node]
+        while let current = nodes.popLast() {
+            let key = current.item.id
+            watchers.removeValue(forKey: key)?.cancel()
+            refreshTasks.removeValue(forKey: key)?.cancel()
+            nodes.append(contentsOf: current.children ?? [])
+        }
+    }
+
+    private func stopAllWork(in node: FileNode) {
+        stopWatching(subtree: node)
+        var nodes = [node]
+        while let current = nodes.popLast() {
+            current.loadGeneration += 1
+            current.isLoading = false
+            nodes.append(contentsOf: current.children ?? [])
+        }
+    }
+
+    // MARK: Actions
+
+    private func activate(row: Int) {
+        guard row >= 0, let node = outlineView.item(atRow: row) as? FileNode, !node.isMessage else { return }
+        if node.isExpandable {
+            delegate?.fileTree(self, didOpenFolder: node.item.url)
+        } else {
+            delegate?.fileTreeDidRequestPreviewFocus(self)
+        }
+    }
+
+    @objc private func doubleClicked(_ sender: Any?) {
+        activate(row: outlineView.clickedRow)
+    }
+
+    private func withSuppressedSelectionCallbacks(_ body: () -> Void) {
+        suppressSelectionCallbacks += 1
+        body()
+        suppressSelectionCallbacks -= 1
+    }
+
+    // MARK: NSOutlineViewDataSource
+
+    private func node(_ item: Any?) -> FileNode {
+        (item as? FileNode) ?? root
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int {
+        node(item).displayChildren.count
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, child index: Int, ofItem item: Any?) -> Any {
+        node(item).displayChildren[index]
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, isItemExpandable item: Any) -> Bool {
+        node(item).isExpandable
+    }
+
+    // MARK: NSOutlineViewDelegate
+
+    func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
+        let cell = outlineView.makeView(withIdentifier: FileCellView.identifier, owner: nil) as? FileCellView ?? FileCellView()
+        cell.configure(node(item))
+        return cell
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, shouldSelectItem item: Any) -> Bool {
+        !node(item).isMessage
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, typeSelectStringFor tableColumn: NSTableColumn?, item: Any) -> String? {
+        let node = node(item)
+        return node.isMessage ? nil : node.item.name
+    }
+
+    func outlineViewSelectionDidChange(_ notification: Notification) {
+        guard suppressSelectionCallbacks == 0 else { return }
+        pendingSelection = nil
+        delegate?.fileTree(self, didSelect: selectedURL)
+    }
+
+    func outlineViewItemWillExpand(_ notification: Notification) {
+        guard let node = notification.userInfo?["NSObject"] as? FileNode else { return }
+        node.isExpanded = true
+        if node.children == nil {
+            load(node, isRefresh: false)
+        } else if !isRestoringExpansion {
+            // Show what we have immediately and refresh in the background.
+            load(node, isRefresh: true)
+        } else {
+            watch(node)
+        }
+    }
+
+    func outlineViewItemDidExpand(_ notification: Notification) {
+        guard let node = notification.userInfo?["NSObject"] as? FileNode else { return }
+        // NSOutlineView re-expands remembered children; make sure they are watched and current.
+        for child in node.displayChildren where outlineView.isItemExpanded(child) && child.children != nil {
+            watch(child)
+        }
+    }
+
+    func outlineViewItemDidCollapse(_ notification: Notification) {
+        guard let node = notification.userInfo?["NSObject"] as? FileNode else { return }
+        node.isExpanded = false
+        stopWatching(subtree: node)
+    }
+}
+
+private extension FileNode.Kind {
+    var isListable: Bool {
+        switch self {
+        case .root, .location, .entry: true
+        case .message: false
+        }
+    }
+}
