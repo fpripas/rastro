@@ -1,9 +1,9 @@
 # Rastro — Architecture
 
-Status: proposed design; no implementation exists yet.
+Status: M0 and M1 are implemented as described under Implementation notes; the Git sections remain proposed design.
 
 ## Platform
-Native Swift, SwiftUI for window composition and AppKit where necessary for performant outline views, keyboard handling, PDF/images and native integrations. Start with macOS 14+ as a provisional target; validate SDK/dependency compatibility before committing to the minimum version. Use an Xcode project with unit and UI test targets; avoid Electron and heavyweight dependencies. Prefer Apple frameworks and small maintained MIT-compatible dependencies.
+Native Swift, SwiftUI for window composition and AppKit where necessary for performant outline views, keyboard handling, PDF/images and native integrations. The minimum is macOS 14; the app has no third-party dependencies. Use an Xcode project with unit and UI test targets; avoid Electron and heavyweight dependencies. Prefer Apple frameworks and small maintained MIT-compatible dependencies.
 
 ## Components
 - App/UI: three-pane composition, focused selection, toolbar, menus, accessibility and command routing.
@@ -33,12 +33,38 @@ Safety requirements:
 - Validate these safeguards using adversarial repositories with hook/helper configuration, partial clones and filesystem snapshots. The CLI is a proposed implementation path, not proof of safety; consider a vetted read-only library if the command strategy cannot meet the promise.
 
 ## Preview safety
-Render Markdown with a small maintained parser after evaluating GFM coverage; consider a native renderer or carefully restricted web view. No arbitrary HTML/JS execution, external assets, navigation or remote fonts. Resolve local images relative to the document; respect permissions and resource limits. Never execute source, open active content in an external app automatically or invoke repository tools. Use native image/PDF rendering where feasible and system Quick Look for suitable formats only after testing non-invasive behavior. For unsupported or oversized input, show metadata and explicit fallback. Limit decoding pixels, document size, process memory/output and history page size; tune using benchmarks rather than hard-code unjustified limits.
+Markdown is parsed with Foundation's `AttributedString(markdown:)` and drawn with native SwiftUI views (see Implementation notes); there is no web view. No arbitrary HTML/JS execution, external assets, navigation or remote fonts. Resolve local images relative to the document; respect permissions and resource limits. Never execute source, open active content in an external app automatically or invoke repository tools. Use native image/PDF rendering where feasible and system Quick Look for suitable formats only after testing non-invasive behavior. For unsupported or oversized input, show metadata and explicit fallback. Limit decoding pixels, document size, process memory/output and history page size; tune using benchmarks rather than hard-code unjustified limits.
 
 ## Testing
 Use temporary fixtures and no user's data. Unit tests for sorting, path handling, relative paths, cancellation, parsers and Git state. Integration tests for root/status/history, changes while selected, permissions and special files; assert contents, index and config unchanged, no new visited-directory entries, no unintended helper/network execution. UI tests for keyboard navigation, focus, panel resizing and no stale previews.
 
 Measure cold/warm launch, directory listing latency, selection-to-preview latency, memory and idle CPU on a documented Mac and realistic fixtures (small/large folders and repos). Set initial indicative targets after baselining; never present unmeasured targets as benchmarks.
+
+## Implementation notes (M0–M1)
+**Project.** `Rastro.xcodeproj` uses folder-synchronized groups: files added under `Rastro/`, `RastroTests/`, `RastroUITests/` or `TestSupport/` join their target automatically. `TestSupport/` (fixture factory, temporary directories, filesystem snapshots) is compiled into both test targets. Swift 6 language mode with strict concurrency; UI types are `@MainActor` and blocking I/O runs in detached tasks. Unit tests use Swift Testing; performance tests use XCTest `measure`.
+
+**Signing and sandbox.** Development builds are ad-hoc signed with the hardened runtime and are not sandboxed, because a file browser must read folders the user did not pick in an open panel. macOS privacy prompts (Desktop, Documents, Downloads, removable and network volumes) still apply, and Rastro never asks for Full Disk Access. The sandbox decision stays with distribution (M3).
+
+**Navigation.** The tree is an AppKit `NSOutlineView` hosted in SwiftUI (`FileTreeController`), for type-select, large folders and exact keyboard behavior. Children load off the main actor only when a folder expands, with a loading row after 250 ms. Updates are diffed so expansion, selection and scroll survive refreshes. Child URLs keep the path as browsed: Foundation reports children under the resolved folder (`/tmp` becomes `/private/tmp`, a symlinked folder becomes its target), so `DirectoryReader` lists the resolved folder and re-roots each name. Paths are normalized lexically; `URL.standardizedFileURL` is avoided because it drops `/private` only when the shortened path exists. Symlinked folders expand; a link that resolves to one of its ancestors is shown as a loop instead of recursing. Packages are leaves. Hidden items use `isHiddenKey` (dot files and the hidden flag).
+
+**Observation.** Each expanded folder and the selected file get a `DispatchSource` vnode watcher opened with `O_EVTONLY`, so it never blocks unmounting. Events are debounced by 150 ms, and watchers are capped at 512 folders. Locations refresh on volume mount, unmount and rename notifications.
+
+**Reading files.** `SafeFileReader` opens with `O_RDONLY | O_NONBLOCK`, accepts regular files only (a FIFO or device is never read), reads in cancellable 256 KB chunks, and refuses dataless cloud placeholders. Reads run with the thread-scoped `IOPOL_MATERIALIZE_DATALESS_FILES_OFF` policy, so a preview never downloads an iCloud file. Listing an iCloud folder is a metadata read that the file provider may serve from the network, but file contents are not fetched. Reading can update a file's access time where the volume records it; the non-invasive tests therefore compare everything except atime: entries, contents (SHA-256), mode, flags, inode, mtime, ctime, link targets and extended attributes.
+
+**Previews.** `PreviewRouter` picks a renderer from the UTType plus a 64 KB content sniff. A generation token drops results for anything but the current selection. Limits are starting points, to be tuned with measurements.
+
+| Preview | Approach | Limit |
+| --- | --- | --- |
+| Text and source | TextKit 1 `NSTextView` with a line-number ruler; BOM, UTF-8, then Windows-1252/Latin-1 detection; NUL or control-byte sniff for binary | first 2 MiB shown, truncation labeled |
+| Markdown | Foundation parser (CommonMark plus GFM tables and strikethrough; task items detected from their text) drawn as SwiftUI blocks; raw HTML shown as literal code | rendered up to 1 MiB, source beyond |
+| Images | ImageIO thumbnail decode, never full-size | 100 MB file, 200 MP source, 4096 px display |
+| PDF | PDFKit from in-memory data; locked files explained | 200 MB |
+
+Markdown links act only on click: http, https and mailto open in the default app, file links navigate inside Rastro, anything else is ignored. Remote images are never loaded; local images go through `SafeFileReader` with their own caps (25 MB, 2048 px). Quick Look is not used.
+
+**Instrumentation.** `os_signpost` intervals named List Directory, Load Preview and Parse Markdown appear under Points of Interest in Instruments. `PerformanceTests` baselines on an Apple M6 (Mac18,2, 16 GB): listing 5,000 entries takes 0.05 s, loading a 1 MB text preview 0.008 s, and parsing 200 KB of Markdown 0.13 s. These are measurements, not targets.
+
+**Testing hook.** The `RASTRO_START_PATH` environment variable opens a folder at launch; UI tests use it to point the app at a generated fixture.
 
 ## Distribution
 Develop and test in Xcode on macOS. Plan signed/notarized universal releases, then Homebrew cask and an optional CLI launcher that opens an existing path. Decide sandboxing/distribution model after testing macOS file access and Git process constraints; respect TCC and user permissions regardless. No automatic installs or privilege escalation. No network access for browsing; future update checks must be explicit and separately considered.

@@ -4,7 +4,7 @@
 
 A fast, native, open-source macOS file explorer with rich previews and Git awareness. No workspaces. No clutter. Just your files.
 
-> Rastro is in the planning stage. The app is not yet ready to install or use.
+> **Status:** milestones M0 and M1 are implemented. Rastro builds from source as a fast, read-only explorer with previews. Git awareness (M2) is not built yet, and there is no packaged release.
 
 ## Navigate. Preview. Understand.
 
@@ -21,6 +21,41 @@ Rastro is designed for developers, founders, knowledge-base users and anyone exp
 - **Git-aware, not Git-dependent.** Ordinary directories work just as well.
 - **Local and private.** No accounts, telemetry, cloud dependency or automatic remote fetches.
 - **Read-only by default.** Not an IDE, editor or full Git client.
+
+## Build and run
+Requirements: macOS 14 or later and a recent Xcode. The project uses Xcode 16 folder-synchronized groups; it is developed and tested with Xcode 27.3 on macOS 27.3. There are no third-party dependencies.
+
+```bash
+xcodebuild -project Rastro.xcodeproj -scheme Rastro -configuration Debug -derivedDataPath build/DerivedData build
+open build/DerivedData/Build/Products/Debug/Rastro.app
+```
+
+Or open `Rastro.xcodeproj` in Xcode and run the Rastro scheme.
+
+Tests use temporary fixtures only, never your files:
+
+```bash
+xcodebuild -project Rastro.xcodeproj -scheme Rastro -derivedDataPath build/DerivedData test -only-testing:RastroTests
+xcodebuild -project Rastro.xcodeproj -scheme Rastro -derivedDataPath build/DerivedData test -only-testing:RastroUITests
+```
+
+UI tests take over the keyboard and screen for about a minute.
+
+## Keyboard
+Arrow and Return shortcuts apply while the file list has focus.
+
+| Shortcut | Action |
+| --- | --- |
+| Up / Down | Previous / next row |
+| Right / Left | Expand / collapse, or select parent |
+| Return | Enter folder / focus file preview |
+| Cmd+Up | Enclosing folder |
+| Cmd+Left / Right | Back / forward |
+| Cmd+Shift+G | Go to folder or file |
+| Cmd+Shift+H | Home |
+| Cmd+Shift+. | Show or hide hidden files |
+| Cmd+1 / 2 / 3 | Focus navigation / preview / inspector |
+| Cmd+Shift+C | Copy absolute path |
 
 ## Project documents
 - [Product specification](SPEC.md)
