@@ -47,6 +47,7 @@ struct InspectorPane: View {
                         Button("Copy Absolute Path") { model.copyAbsolutePath() }
                             .help("Copy the absolute path to the clipboard (⇧⌘C)")
                     }
+                    GitSection(model: model)
                 }
                 .formStyle(.grouped)
             } else if model.target == nil {

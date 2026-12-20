@@ -33,9 +33,12 @@ enum PreviewState {
 final class BrowserModel: FileTreeControllerDelegate {
     typealias PreviewLoading = @Sendable (URL) -> PreviewContent
     typealias MetadataLoading = @Sendable (URL) -> FileMetadata
+    typealias GitLoading = @Sendable (URL) async -> GitState
 
     static let showHiddenFilesKey = "showHiddenFiles"
     static let fileChangeDelay: Duration = .milliseconds(200)
+    /// Git runs only once the selection rests this long, so key-repeat browsing starts no processes.
+    static let gitDelay: Duration = .milliseconds(60)
 
     private(set) var scope: Scope
     private(set) var selection: URL?
@@ -43,6 +46,10 @@ final class BrowserModel: FileTreeControllerDelegate {
     private(set) var canGoForward = false
     private(set) var preview: PreviewState = .empty
     private(set) var metadata: FileMetadata?
+    /// Git context for `gitTarget`. It may briefly describe the previous selection while Git runs,
+    /// so the inspector doesn't flicker; actions use `currentGitLocation`, which never lags.
+    private(set) var git: GitState = .none
+    private(set) var gitTarget: URL?
     private(set) var locations: [Location] = []
     var markdownMode: MarkdownMode = .rendered
     var isInspectorPresented = true
@@ -68,9 +75,11 @@ final class BrowserModel: FileTreeControllerDelegate {
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let loadPreview: PreviewLoading
     @ObservationIgnored private let loadMetadata: MetadataLoading
+    @ObservationIgnored private let loadGit: GitLoading
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var previewTask: Task<Void, Never>?
     @ObservationIgnored private var metadataTask: Task<Void, Never>?
+    @ObservationIgnored private var gitTask: Task<Void, Never>?
     @ObservationIgnored private var fileWatcher: FileSystemWatcher?
     @ObservationIgnored private var fileChangeTask: Task<Void, Never>?
     @ObservationIgnored private var volumeObservers: [NSObjectProtocol] = []
@@ -82,12 +91,14 @@ final class BrowserModel: FileTreeControllerDelegate {
         initialScope: Scope = .locations,
         discoversLocations: Bool = true,
         loadPreview: @escaping PreviewLoading = { PreviewLoader.load($0) },
-        loadMetadata: @escaping MetadataLoading = { FileMetadata.load($0) }
+        loadMetadata: @escaping MetadataLoading = { FileMetadata.load($0) },
+        loadGit: @escaping GitLoading = { await GitInspector.shared.state(for: $0) }
     ) {
         self.defaults = defaults
         self.homeURL = homeURL
         self.loadPreview = loadPreview
         self.loadMetadata = loadMetadata
+        self.loadGit = loadGit
         self.showHiddenFiles = defaults.bool(forKey: Self.showHiddenFilesKey)
         self.scope = initialScope
         history.visit(HistoryEntry(scope: initialScope))
@@ -202,6 +213,21 @@ final class BrowserModel: FileTreeControllerDelegate {
 
     var canCopyPath: Bool { target != nil }
 
+    /// Where the current target sits in a repository, once Git has described it.
+    var currentGitLocation: GitLocation? {
+        guard let target, gitTarget?.pathKey == target.pathKey, case .repository(let summary) = git else { return nil }
+        return summary.location
+    }
+
+    var canCopyGitRelativePath: Bool { currentGitLocation != nil }
+
+    /// Writes the path relative to the working tree root (slash-separated, not quoted) to the pasteboard.
+    func copyGitRelativePath(to pasteboard: NSPasteboard = .general) {
+        guard let location = currentGitLocation else { return }
+        pasteboard.clearContents()
+        pasteboard.setString(location.relativePath, forType: .string)
+    }
+
     /// Writes the plain path string, nothing else, to the pasteboard.
     func copyAbsolutePath(to pasteboard: NSPasteboard = .general) {
         guard let target else { return }
@@ -218,6 +244,7 @@ final class BrowserModel: FileTreeControllerDelegate {
         let current = generation
         previewTask?.cancel()
         metadataTask?.cancel()
+        gitTask?.cancel()
         fileChangeTask?.cancel()
         if resetContent {
             fileWatcher?.cancel()
@@ -227,6 +254,8 @@ final class BrowserModel: FileTreeControllerDelegate {
         guard let target else {
             preview = .empty
             metadata = nil
+            git = .none
+            gitTarget = nil
             return
         }
         if resetContent {
@@ -246,6 +275,15 @@ final class BrowserModel: FileTreeControllerDelegate {
             guard !Task.isCancelled else { return }
             await self?.applyMetadata(metadata, generation: current)
         }
+        let loadGit = loadGit
+        let gitDelay = Self.gitDelay
+        gitTask = Task.detached(priority: .utility) { [weak self] in
+            try? await Task.sleep(for: gitDelay)
+            guard !Task.isCancelled else { return }
+            let state = await loadGit(target)
+            guard !Task.isCancelled else { return }
+            await self?.applyGit(state, for: target, generation: current)
+        }
     }
 
     private func applyPreview(_ content: PreviewContent, generation: Int) {
@@ -261,6 +299,12 @@ final class BrowserModel: FileTreeControllerDelegate {
     private func applyMetadata(_ metadata: FileMetadata, generation: Int) {
         guard generation == self.generation else { return }
         self.metadata = metadata
+    }
+
+    private func applyGit(_ state: GitState, for target: URL, generation: Int) {
+        guard generation == self.generation else { return }
+        if git != state { git = state }
+        gitTarget = target
     }
 
     private func fileDidChange() {

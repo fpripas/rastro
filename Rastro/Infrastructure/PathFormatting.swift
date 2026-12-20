@@ -24,6 +24,13 @@ enum PathFormatting {
         return "/" + components.joined(separator: "/")
     }
 
+    /// The canonical physical path (every symbolic link resolved), or nil when it doesn't exist.
+    /// Blocking: touches the filesystem.
+    static func physicalPath(_ path: String) -> String? {
+        guard let resolved = realpath(path, nil) else { return nil }
+        defer { free(resolved) }
+        return String(cString: resolved)
+    }
 }
 
 extension URL {

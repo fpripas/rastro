@@ -22,6 +22,7 @@ Rastro is maintained by volunteers, so responses are best effort. You will get a
 ## Scope
 Examples of what we consider security issues in Rastro:
 - Browsing or previewing that modifies visited files, directories or Git repositories, or creates files in them.
+- Changing configuration on the computer, such as Git configuration (global, system or repository), system settings or other apps' preferences, or prompting to install tools.
 - Running code during browsing or preview, such as scripts embedded in documents, Git hooks, filters or other repository-configured helpers, or launching external applications without an explicit user action.
 - Network requests made while browsing or previewing, including loading remote resources referenced by a document.
 - Exposing credentials, such as Git remote URLs shown without redacting embedded passwords or tokens.

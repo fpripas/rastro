@@ -1,6 +1,6 @@
 # Rastro — Architecture
 
-Status: M0 and M1 are implemented as described under Implementation notes; the Git sections remain proposed design.
+Status: M0 and M1 are implemented as described under Implementation notes. M2 (Git) is in progress; its implemented parts are described under Implementation notes (M2).
 
 ## Platform
 Native Swift, SwiftUI for window composition and AppKit where necessary for performant outline views, keyboard handling, PDF/images and native integrations. The minimum is macOS 14; the app has no third-party dependencies. Use an Xcode project with unit and UI test targets; avoid Electron and heavyweight dependencies. Prefer Apple frameworks and small maintained MIT-compatible dependencies.
@@ -30,6 +30,7 @@ Safety requirements:
 - No write-capable commands, checkout, fetch, hooks, filters, arbitrary repository-configured programs, external diff/textconv helpers, credential prompts or network access.
 - Disable optional locks/index refresh (for example GIT_OPTIONAL_LOCKS=0), fsmonitor hooks, external diff/textconv; guard against lazy fetching from partial clones and untrusted config. Do not bypass safe.directory protections. Audit each actual command and arguments against a local allowlist. If side effects or helper execution cannot be ruled out, degrade to safe committed-object/history operations or hide that status/detail rather than execute it.
 - Sanitize inherited environment as needed, set terminal prompts off, redact credentials in remote URLs, never launch an interactive shell. Treat file names, commit messages, config and preview contents as untrusted.
+- Never change configuration: no `git config` writes at any level, no safe.directory exceptions, no credential helpers, and no tool that could prompt to install Apple's developer tools (`/usr/bin/git`, `xcrun`).
 - Validate these safeguards using adversarial repositories with hook/helper configuration, partial clones and filesystem snapshots. The CLI is a proposed implementation path, not proof of safety; consider a vetted read-only library if the command strategy cannot meet the promise.
 
 ## Preview safety
@@ -65,6 +66,21 @@ Markdown links act only on click: http, https and mailto open in the default app
 **Instrumentation.** `os_signpost` intervals named List Directory, Load Preview and Parse Markdown appear under Points of Interest in Instruments. `PerformanceTests` baselines on an Apple M6 (Mac18,2, 16 GB): listing 5,000 entries takes 0.05 s, loading a 1 MB text preview 0.008 s, and parsing 200 KB of Markdown 0.13 s. These are measurements, not targets.
 
 **Testing hook.** The `RASTRO_START_PATH` environment variable opens a folder at launch; UI tests use it to point the app at a generated fixture.
+
+## Implementation notes (M2)
+**Finding Git.** `GitLocator` looks once, on first use, at fixed absolute paths: the active developer directory (read from the `/var/db/xcode_select_link` symlink, no tool runs), the Command Line Tools, Xcode, then Homebrew. It never runs `/usr/bin/git` or `xcrun`, which on a Mac without developer tools open an install dialog. It runs only `git --version` and needs 2.31 or later. Without Git, the inspector says so only for items inside a folder that has a `.git` entry; elsewhere nothing changes.
+
+**Running Git.** `ProcessRunner` starts a program directly (no shell) with an environment built from scratch, stdin from `/dev/null`, a stdout cap, a timeout, and SIGTERM (then SIGKILL) on cancellation; it waits on GCD threads, never the Swift concurrency pool. `GitRunner` adds the rules from `GitSafety`:
+- Only allowlisted read-only subcommands run, and options that write files, open editors or pagers, run helpers or touch config are refused before any process starts. Paths follow `--`, and `--literal-pathspecs` stops names like `*.md` from acting as patterns.
+- Every command passes `--no-optional-locks` and `-c` overrides that outrank any config file: `core.fsmonitor=false`, `core.untrackedCache=false`, `core.hooksPath=/dev/null`, `core.pager=cat`, an empty `credential.helper`, `log.showSignature=false` and `protocol.allow=never`.
+- The environment keeps only HOME, USER, LOGNAME, TMPDIR and XDG_CONFIG_HOME, so a stray `GIT_DIR` or `GIT_CONFIG_*` from the launching process can't redirect Git. It adds `GIT_OPTIONAL_LOCKS=0`, `GIT_TERMINAL_PROMPT=0`, `GIT_NO_LAZY_FETCH=1`, `GIT_ALLOW_PROTOCOL=none` (no transport at all, so nothing can reach the network) and `LC_ALL=C` for stable messages.
+- The user's and the system's Git config are read, as Git normally would, but never written. safe.directory protection is respected: a repository owned by another user gets a one-line note instead of details.
+
+**Repositories.** `RepositoryResolver` runs one `git rev-parse` from the item's folder (a folder itself, or a file's or link's parent), so `.git` files, linked worktrees, submodules and nested repositories resolve exactly as Git does. Git reports physical paths; the root is mapped back to the path as browsed when it leads to the same folder (`/tmp` stays `/tmp`). The Git-relative path is the reported prefix plus the item's name, slash-separated, unquoted, NFC-composed as Git records it, and `.` for the root. Items inside `.git` or a bare repository get no Git section.
+
+**In the window.** Git work starts 60 ms after the selection rests and is cancelled with it, so key-repeat browsing starts no processes; results carry the generation token like previews. The inspector keeps the previous Git section until the new one arrives instead of flickering, but Copy Git-Relative Path (⌥⌘C) is enabled only once Git has described the current item. Repository roots in the file list are found without Git: `DirectoryReader` checks each listed folder for a `.git` folder with a `HEAD` file or a `.git` file (one or two stats), and the row gets a branch badge in the accent color, which is also in its accessibility label.
+
+**Instrumentation.** Git adds `Git Lookup` (one inspector update) and `Git Command` (one process) signpost intervals.
 
 ## Distribution
 Develop and test in Xcode on macOS. Plan signed/notarized universal releases, then Homebrew cask and an optional CLI launcher that opens an existing path. Decide sandboxing/distribution model after testing macOS file access and Git process constraints; respect TCC and user permissions regardless. No automatic installs or privilege escalation. No network access for browsing; future update checks must be explicit and separately considered.

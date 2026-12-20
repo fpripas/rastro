@@ -63,7 +63,12 @@ enum DirectoryReader {
             let name = child.lastPathComponent
             if let values = try? child.resourceValues(forKeys: keySet) {
                 let hint: URL.DirectoryHint = values.isDirectory == true ? .isDirectory : .notDirectory
-                items.append(FileItem(url: url.appending(path: name, directoryHint: hint), values: values))
+                var item = FileItem(url: url.appending(path: name, directoryHint: hint), values: values)
+                if item.isExpandable {
+                    // One or two stats on the folder as listed; no Git process runs while browsing.
+                    item.isGitRepository = GitRootMarker.isRepositoryRoot(folderPath: child.path(percentEncoded: false))
+                }
+                items.append(item)
             } else {
                 // The entry vanished or can't be described; still list it by name.
                 items.append(FileItem(url: url.appending(path: name, directoryHint: .notDirectory), name: name, isDirectory: false))

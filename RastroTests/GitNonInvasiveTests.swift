@@ -1,0 +1,82 @@
+import Foundation
+import Testing
+@testable import Rastro
+
+/// SPEC.md: Git context must never change a repository, Git configuration or anything else on disk,
+/// and must never run helpers that a repository or the user's config names.
+@MainActor
+struct GitNonInvasiveTests {
+    /// Writes a script that records that it ran, in a folder outside every repository.
+    private static func tripwire(_ name: String, markers: TemporaryDirectory, scripts: TemporaryDirectory) throws -> String {
+        let marker = markers.url.appending(path: name).path(percentEncoded: false)
+        let script = try scripts.file(name, "#!/bin/sh\ntouch '\(marker)'\nexit 0\n")
+        try scripts.setPermissions(name, 0o755)
+        return script.path(percentEncoded: false)
+    }
+
+    @Test func gitLookupsChangeNothingAndRunNoHelpers() async throws {
+        let fixture = try await GitFixture.make()
+        let dir = try TemporaryDirectory()
+        let markers = try TemporaryDirectory("Markers")
+        let scripts = try TemporaryDirectory("Scripts")
+
+        let repo = try fixture.makeRepository(at: dir.url.appending(path: "repo"), files: [
+            ".gitignore": "build/\n*.log\n",
+            "src/main.swift": "print(1)\n",
+            "with space/ünïcödé.txt": "u\n",
+        ])
+        try fixture.makeRepository(at: repo.appending(path: "nested"), files: ["inner.txt": "i\n"])
+        try fixture.run(["worktree", "add", "-q", "-b", "feature", "../linked"], in: repo)
+        try dir.file("repo/build/output.o", "o\n")
+        try dir.file("repo/debug.log", "l\n")
+        try dir.file("repo/untracked.txt", "u\n")
+        try dir.file("repo/src/main.swift", "print(2)\n") // modified, unstaged
+
+        // Repository and user config that would run programs if Git honored them.
+        try fixture.run(["config", "core.fsmonitor", try Self.tripwire("repo-fsmonitor", markers: markers, scripts: scripts)], in: repo)
+        try fixture.run(["config", "core.pager", try Self.tripwire("repo-pager", markers: markers, scripts: scripts)], in: repo)
+        try fixture.run(["config", "credential.helper", try Self.tripwire("repo-credential", markers: markers, scripts: scripts)], in: repo)
+        try fixture.home.file(".gitconfig", """
+        [core]
+        \tfsmonitor = \(try Self.tripwire("user-fsmonitor", markers: markers, scripts: scripts))
+        \thooksPath = \(scripts.url.path(percentEncoded: false))
+        """)
+        for hook in ["post-index-change", "post-checkout", "reference-transaction"] {
+            _ = try Self.tripwire(hook, markers: markers, scripts: scripts)
+        }
+
+        let before = try FilesystemSnapshot.capture(dir.url)
+        let homeBefore = try FilesystemSnapshot.capture(fixture.home.url)
+
+        // Every file and folder, Git metadata included, through the inspector the app uses.
+        let inspector = fixture.inspector
+        var lookups = 0
+        let enumerator = FileManager.default.enumerator(at: dir.url, includingPropertiesForKeys: nil)!
+        var urls = [dir.url]
+        while let url = enumerator.nextObject() as? URL { urls.append(url) }
+        for url in urls {
+            _ = await inspector.state(for: url)
+            lookups += 1
+        }
+        #expect(lookups > 40)
+
+        // The real model and tree: browse the repository and select every row.
+        let defaults = UserDefaults(suiteName: "RastroTests.\(UUID().uuidString)")!
+        let model = BrowserModel(defaults: defaults, homeURL: dir.url, initialScope: .folder(repo), discoversLocations: false,
+                                 loadGit: { await inspector.state(for: $0) })
+        model.showHiddenFiles = true
+        let outline = model.tree.outlineView
+        _ = await waitUntil { outline.numberOfRows > 5 }
+        for row in 0..<outline.numberOfRows {
+            outline.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+            let target = model.target
+            _ = await waitUntil(timeout: .seconds(2)) { model.gitTarget?.pathKey == target?.pathKey }
+        }
+        try await Task.sleep(for: .milliseconds(300))
+
+        #expect(try FilesystemSnapshot.capture(dir.url).differences(from: before) == [])
+        #expect(try FilesystemSnapshot.capture(fixture.home.url).differences(from: homeBefore) == [])
+        #expect(try FileManager.default.contentsOfDirectory(atPath: markers.url.path(percentEncoded: false)) == [],
+                "a repository- or user-configured program ran")
+    }
+}
