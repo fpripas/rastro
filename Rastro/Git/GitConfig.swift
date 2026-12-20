@@ -52,7 +52,7 @@ struct GitConfigSnapshot: Sendable, Equatable {
     static let command = GitCommand(
         arguments: [
             "config", "--null", "--get-regexp",
-            #"^(remote\..+\.url|filter\..+\.(clean|smudge|process|required)|extensions\.partialclone)$"#,
+            #"^(remote\..+\.(url|promisor|partialclonefilter)|filter\..+\.(clean|smudge|process|required)|extensions\.partialclone)$"#,
         ],
         outputLimit: 256 * 1024,
         timeout: .seconds(5)
@@ -76,7 +76,12 @@ struct GitConfigSnapshot: Sendable, Equatable {
             }
             let lowered = key.lowercased()
             if lowered == "extensions.partialclone" {
-                snapshot.isPartialClone = !value.isEmpty
+                snapshot.isPartialClone = snapshot.isPartialClone || !value.isEmpty
+            } else if lowered.hasPrefix("remote."), lowered.hasSuffix(".promisor") {
+                // A key without a value is true.
+                snapshot.isPartialClone = snapshot.isPartialClone || ["", "true", "yes", "on", "1"].contains(value.lowercased())
+            } else if lowered.hasPrefix("remote."), lowered.hasSuffix(".partialclonefilter") {
+                snapshot.isPartialClone = snapshot.isPartialClone || !value.isEmpty
             } else if lowered.hasPrefix("remote."), lowered.hasSuffix(".url") {
                 let name = String(key.dropFirst("remote.".count).dropLast(".url".count))
                 if seenRemotes.insert(name).inserted {

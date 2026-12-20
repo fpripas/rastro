@@ -17,6 +17,8 @@ struct GitRevisionRequest: Sendable, Equatable {
     var kind: Kind
     /// Settings that switch the repository's filter drivers off, needed to compare the working copy.
     var filterOverrides: [String]?
+    /// Older versions may not be on this Mac, and are never downloaded.
+    var isPartialClone = false
 
     var isLocalChanges: Bool { commit == nil }
 }
