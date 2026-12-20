@@ -4,7 +4,7 @@
 
 A fast, native, open-source macOS file explorer with rich previews and Git awareness. No workspaces. No clutter. Just your files.
 
-> **Status:** milestones M0 and M1 are implemented, and Git awareness (M2) is in progress: repository roots are marked in the file list, and the inspector shows the repository, branch, upstream, remotes, each item's status and each file's history, and the middle panel shows committed versions and diffs. Rastro builds from source; there is no packaged release.
+> **Status:** milestones M0, M1 and M2 are implemented: browsing, previews and Git context (repository roots in the file list; branch, upstream, remotes, status and per-file history in the inspector; committed versions and diffs in the middle panel). Rastro builds from source; there is no packaged release.
 
 ## Navigate. Preview. Understand.
 
@@ -49,7 +49,7 @@ Rastro only reads repositories. It runs a short list of read-only Git commands w
 
 The inspector shows the branch (or detached commit), the upstream with ahead and behind counts as of your last fetch (Rastro never fetches), remotes with any credentials in their URLs hidden, and whether the selected file is modified, staged, untracked, ignored or conflicted; for a folder, how many files below it changed. It updates when you commit or stage elsewhere. Filter drivers such as Git LFS are switched off while Rastro reads status, so they never run.
 
-For a tracked file, the inspector lists the commits that changed it, newest first, following renames, 50 at a time. Choose a commit to see what it changed or the whole file as it was, in the middle panel; choose Local Changes to compare the working copy with the last commit. Press Esc or click Working Copy to go back. Viewing history never checks anything out: committed versions are read straight from Git's object store, and external diff and textconv programs are never run.
+For a tracked file, the inspector lists the commits that changed it, newest first, following renames, 50 at a time. Choose a commit to see what it changed or the whole file as it was, in the middle panel; choose Local Changes to compare the working copy with the last commit. Press Esc or click Working Copy to go back. Viewing history never checks anything out: committed versions are read straight from Git's object store, and external diff and textconv programs are never run. In a partial clone, versions that aren't on your Mac are reported, never downloaded.
 
 ## Keyboard
 Arrow and Return shortcuts apply while the file list has focus.

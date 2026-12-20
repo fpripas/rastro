@@ -1,6 +1,6 @@
 # Rastro — Architecture
 
-Status: M0 and M1 are implemented as described under Implementation notes. M2 (Git) is in progress; its implemented parts are described under Implementation notes (M2).
+Status: M0, M1 and M2 are implemented as described under Implementation notes.
 
 ## Platform
 Native Swift, SwiftUI for window composition and AppKit where necessary for performant outline views, keyboard handling, PDF/images and native integrations. The minimum is macOS 14; the app has no third-party dependencies. Use an Xcode project with unit and UI test targets; avoid Electron and heavyweight dependencies. Prefer Apple frameworks and small maintained MIT-compatible dependencies.
@@ -92,7 +92,13 @@ Markdown links act only on click: http, https and mailto open in the default app
 
 **In the window.** Git work starts 60 ms after the selection rests and is cancelled with it, so key-repeat browsing starts no processes; results carry the generation token like previews. The inspector keeps the previous Git section until the new one arrives instead of flickering, but Copy Git-Relative Path (⌥⌘C) is enabled only once Git has described the current item. While a repository's item is selected, its Git directory is watched (writes, deletes and renames only, never attribute changes, so Git's own reads don't trigger it); a commit, stage or checkout made elsewhere refreshes the Git section after 300 ms. Repository roots in the file list are found without Git: `DirectoryReader` checks each listed folder for a `.git` folder with a `HEAD` file or a `.git` file (one or two stats), and the row gets a branch badge in the accent color, which is also in its accessibility label.
 
-**Instrumentation.** Git adds `Git Lookup` (one inspector update), `Git History`, `Git Revision` and `Git Command` (one process) signpost intervals.
+**Failure and hostile input.**
+- Every Git process belongs to a task that is cancelled when the selection moves on; cancellation sends SIGTERM, then SIGKILL, so a Git that hangs never outlives the selection (`GitHardeningTests` uses a fake Git that sleeps). Timeouts do the same.
+- Partial clones are recognized by `remote.<name>.promisor`, `remote.<name>.partialclonefilter` or `extensions.partialClone`. Lazy fetching is off (`GIT_NO_LAZY_FETCH`, no transport allowed), so a missing object makes the command fail; the middle panel then says the version isn't on this Mac.
+- A damaged index hides status but keeps history; a malformed config gives a one-line note; a missing object fails only that version; a `HEAD` Git can't read makes the folder an ordinary one.
+- Paths are passed as single arguments after `--` and parsed from NUL-separated output, so names with newlines, tabs, quotes, leading dashes or emoji round-trip exactly.
+
+**Instrumentation.** Git adds `Git Lookup` (one inspector update), `Git History`, `Git Revision` and `Git Command` (one process) signpost intervals. `PerformanceTests` baselines on the same Apple M6: parsing 5,000 commits of history takes 0.020 s and classifying a 2 MB diff 0.019 s.
 
 ## Distribution
 Develop and test in Xcode on macOS. Plan signed/notarized universal releases, then Homebrew cask and an optional CLI launcher that opens an existing path. Decide sandboxing/distribution model after testing macOS file access and Git process constraints; respect TCC and user permissions regardless. No automatic installs or privilege escalation. No network access for browsing; future update checks must be explicit and separately considered.

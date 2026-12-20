@@ -128,6 +128,12 @@ struct GitStatusParsingTests {
         #expect(config.filterOverrides?.contains("filter.only.required=false") == true)
         #expect(config.filterOverrides?.allSatisfy { (try? GitSafety.validate(overrides: [$0])) != nil } == true)
 
+        let promisor = GitConfigSnapshot.parse(Data("remote.origin.url\n/tmp/o\0remote.origin.promisor\ntrue\0".utf8))
+        #expect(promisor.isPartialClone)
+        #expect(promisor.remotes.map(\.name) == ["origin"])
+        #expect(GitConfigSnapshot.parse(Data("remote.origin.partialclonefilter\nblob:none\0".utf8)).isPartialClone)
+        #expect(!GitConfigSnapshot.parse(Data("remote.origin.promisor\nfalse\0".utf8)).isPartialClone)
+
         #expect(GitConfigSnapshot(filterDrivers: ["bad=name"]).filterOverrides == nil)
         #expect(GitConfigSnapshot(filterDrivers: ["bad\nname"]).filterOverrides == nil)
         #expect(GitConfigSnapshot.parse(Data()) == GitConfigSnapshot())

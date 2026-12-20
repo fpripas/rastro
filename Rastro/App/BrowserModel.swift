@@ -282,14 +282,14 @@ final class BrowserModel: FileTreeControllerDelegate {
     func showRevision(_ commit: GitCommit) {
         guard let target, let summary = currentGitSummary else { return }
         openRevision(GitRevisionRequest(target: target, location: summary.location, commit: commit, kind: revisionKind,
-                                        filterOverrides: summary.filterOverrides))
+                                        filterOverrides: summary.filterOverrides, isPartialClone: summary.isPartialClone))
     }
 
     /// Shows the working copy's changes since the last commit.
     func showLocalChanges() {
         guard let target, let summary = currentGitSummary, summary.hasLocalChanges else { return }
         openRevision(GitRevisionRequest(target: target, location: summary.location, commit: nil, kind: .changes,
-                                        filterOverrides: summary.filterOverrides))
+                                        filterOverrides: summary.filterOverrides, isPartialClone: summary.isPartialClone))
     }
 
     func setRevisionKind(_ kind: GitRevisionRequest.Kind) {

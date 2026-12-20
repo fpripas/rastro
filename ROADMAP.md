@@ -1,6 +1,6 @@
 # Rastro — Roadmap
 
-M0 and M1 are implemented and M2 is in progress; nothing is released yet. Favor a trustworthy small release over breadth.
+M0, M1 and M2 are implemented; nothing is released yet. M3 is next. Favor a trustworthy small release over breadth.
 
 ## M0 — Foundation (done)
 - Establish product spec, architecture, contributor instructions and licensing.
@@ -20,7 +20,7 @@ Exit: usable fast read-only explorer even without Git.
 
 Done, with these items deliberately left for later: syntax highlighting and Cmd+P quick navigation (listed under Later), Reveal in Finder and Open With (inspector actions not required by M1), and Git (M2). See ARCHITECTURE.md for implementation notes and limits.
 
-## M2 — Git context (v0.1 MVP)
+## M2 — Git context (v0.1 MVP, done)
 - Detect repository roots, nested repositories, worktrees and detached HEAD.
 - Distinguish tracked/untracked/ignored state and safe local status; gracefully omit unsafe operations.
 - Show repository information, file-specific history, historical revision and local diff without mutating Git.
@@ -28,7 +28,21 @@ Done, with these items deliberately left for later: syntax highlighting and Cmd+
 - Verify non-invasive and offline behavior, malformed inputs, accessibility, responsiveness and cancellation.
 Exit: every MVP acceptance criterion in SPEC.md passes or the documented limitation is explicitly accepted.
 
-Progress: repository detection (including nested repositories, linked worktrees and submodules), root markers in the file list, Copy Git-relative Path, branch/upstream/remote details, tracked, untracked, ignored and changed status, and per-file history with committed versions, commit diffs and local diffs are done.
+Done: repository detection (nested repositories, linked worktrees, submodules, bare repositories and `.git` folders), root markers in the file list, Copy Git-relative Path, branch, detached HEAD, upstream and redacted remotes, tracked/untracked/ignored/changed/conflicted status, per-file history following renames, committed versions, commit diffs and local diffs. See ARCHITECTURE.md for how each part stays read-only.
+
+MVP acceptance, as checked by the unit and integration tests (UI tests run on request):
+- Browse normal and Git folders with mouse and keyboard: M1, plus Git sections that never block browsing.
+- Rapid selections never show stale results: previews, Git details, history and revisions all carry the selection's generation, and running Git processes are stopped when the selection moves on (`GitHardeningTests`).
+- Regular, nested, linked-worktree, detached, untracked and ignored cases: `RepositoryResolverTests`, `GitStatusIntegrationTests`.
+- History and local diffs without Git mutations or remote traffic: `GitHistoryTests`, `GitHardeningTests` (a partial clone whose promisor would run a tripwire), `GitNonInvasiveTests` (snapshots of the repository and Git's home before and after browsing, and tripwires for hooks, fsmonitor, filters, pagers, credential helpers, external diff, textconv and gpg).
+- Both path forms for spaces, Unicode, deep nesting and odd names (newlines, tabs, leading dashes, quotes).
+- All Git work is off the main thread, cancellable, bounded and reported in one quiet line when it fails.
+
+Accepted limitations:
+- Deleted files can't be selected, so "deleted" shows only as Staged for removal for files that are still on disk.
+- The file list marks repository roots but not per-file status; the spec makes file badges optional.
+- In a partial clone, renames aren't followed and versions that aren't on the Mac are reported rather than downloaded.
+- History rows are standard buttons: reachable with the pointer, VoiceOver and Full Keyboard Access, without dedicated shortcuts.
 
 ## M3 — First public release
 - macOS packaging and compatibility validation, release notes, screenshots and install instructions.

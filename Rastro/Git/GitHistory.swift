@@ -59,10 +59,10 @@ enum GitHistory {
             let header = String(decoding: record[..<end], as: UTF8.self)
             let fields = header.split(separator: "\u{1F}", maxSplits: 4, omittingEmptySubsequences: false)
             guard fields.count == 5, let seconds = TimeInterval(fields[3]) else { continue }
-            let tokens = record[record.index(after: end)...]
-                .split(separator: 0)
-                .map { String(decoding: $0, as: UTF8.self).trimmingCharacters(in: .newlines) }
-                .filter { !$0.isEmpty }
+            // One newline separates the header from the status; paths may themselves contain newlines.
+            var rest = record[record.index(after: end)...]
+            if rest.first == 0x0A { rest = rest.dropFirst() }
+            let tokens = rest.split(separator: 0).map { String(decoding: $0, as: UTF8.self) }
 
             var path = carry
             var previous: String?

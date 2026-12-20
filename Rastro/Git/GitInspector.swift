@@ -140,13 +140,13 @@ struct GitInspector: Sendable {
                     return .unavailable(String(localized: "Local changes aren’t shown because this repository configures a filter that Rastro can’t safely switch off."))
                 }
                 let output = try await runner.run(GitRevision.localDiffCommand(request.location), in: root, overrides: overrides)
-                guard output.succeeded else { return .unavailable(output.errorSummary) }
+                guard output.succeeded else { return .unavailable(Self.revisionMessage(for: output, isPartialClone: request.isPartialClone)) }
                 return .diff(DiffPreview(text: output.text, isTruncated: output.isTruncated))
             }
             switch request.kind {
             case .changes:
                 let output = try await runner.run(GitRevision.commitDiffCommand(commit), in: root)
-                guard output.succeeded else { return .unavailable(output.errorSummary) }
+                guard output.succeeded else { return .unavailable(Self.revisionMessage(for: output, isPartialClone: request.isPartialClone)) }
                 return .diff(DiffPreview(text: output.text, isTruncated: output.isTruncated))
             case .file:
                 if commit.change == .deleted {
@@ -157,7 +157,7 @@ struct GitInspector: Sendable {
                     return .file(PreviewLoader.content(of: Data(), totalSize: 0, url: name))
                 }
                 let output = try await runner.run(GitRevision.fileCommand(commit, limit: limit), in: root)
-                guard output.succeeded else { return .unavailable(output.errorSummary) }
+                guard output.succeeded else { return .unavailable(Self.revisionMessage(for: output, isPartialClone: request.isPartialClone)) }
                 var total = Int64(output.stdout.count)
                 if output.isTruncated {
                     let size = try await runner.run(GitRevision.sizeCommand(commit), in: root)
@@ -171,6 +171,16 @@ struct GitInspector: Sendable {
         } catch {
             return .unavailable(Self.message(for: .cancelled))
         }
+    }
+
+    /// Git's message for a failed revision, or a plain explanation when the object simply isn't on
+    /// this Mac (a partial clone): Rastro never downloads it.
+    static func revisionMessage(for output: GitOutput, isPartialClone: Bool) -> String {
+        let stderr = output.stderr.lowercased()
+        if isPartialClone || stderr.contains("promisor remote") || stderr.contains("lazy fetching disabled") {
+            return String(localized: "This version isn’t on this Mac. The repository is a partial clone, and Rastro never downloads missing files.")
+        }
+        return output.errorSummary
     }
 
     static func message(for error: GitError) -> String {
