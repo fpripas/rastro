@@ -32,6 +32,15 @@ struct RevisionState {
     let request: GitRevisionRequest
     /// nil while loading.
     var content: GitRevisionContent?
+
+    var isShowingDiff: Bool {
+        if case .diff? = content { true } else { false }
+    }
+}
+
+/// View ▸ Zoom In, Zoom Out and Actual Size.
+enum ZoomCommand {
+    case zoomIn, zoomOut, actualSize
 }
 
 enum PreviewState {
@@ -54,6 +63,9 @@ final class BrowserModel: FileTreeControllerDelegate {
     typealias RevisionLoading = @Sendable (GitRevisionRequest) async -> GitRevisionContent
 
     static let showHiddenFilesKey = "showHiddenFiles"
+    static let showStatusBarKey = "showStatusBar"
+    /// Text zoom levels, shared by Markdown, plain text and diffs.
+    static let textZoomLevels: [Double] = [0.5, 0.67, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3]
     static let fileChangeDelay: Duration = .milliseconds(200)
     /// Git runs only once the selection rests this long, so key-repeat browsing starts no processes.
     static let gitDelay: Duration = .milliseconds(60)
@@ -78,6 +90,8 @@ final class BrowserModel: FileTreeControllerDelegate {
     private(set) var revisionKind: GitRevisionRequest.Kind = .changes
     private(set) var locations: [Location] = []
     var markdownMode: MarkdownMode = .rendered
+    /// Text size for Markdown, plain text and diffs; kept until the app quits.
+    private(set) var textZoom: Double = 1
     var isInspectorPresented = true
     var isGoToFolderPresented = false
     var columnVisibility: NavigationSplitViewVisibility = .all
@@ -92,7 +106,16 @@ final class BrowserModel: FileTreeControllerDelegate {
         }
     }
 
+    var isStatusBarVisible: Bool {
+        didSet {
+            guard isStatusBarVisible != oldValue else { return }
+            defaults.set(isStatusBarVisible, forKey: Self.showStatusBarKey)
+        }
+    }
+
     @ObservationIgnored let tree = FileTreeController()
+    /// Zoom for the image or PDF being shown, for the View menu.
+    @ObservationIgnored weak var mediaZoom: (any Zoomable)?
     @ObservationIgnored let homeURL: URL
     /// The AppKit view of the current preview (text, image, PDF), for focus commands.
     @ObservationIgnored weak var previewFocusView: NSView?
@@ -137,6 +160,7 @@ final class BrowserModel: FileTreeControllerDelegate {
         self.loadHistory = loadHistory
         self.loadRevision = loadRevision
         self.showHiddenFiles = defaults.bool(forKey: Self.showHiddenFilesKey)
+        self.isStatusBarVisible = defaults.object(forKey: Self.showStatusBarKey) as? Bool ?? true
         self.scope = initialScope
         history.visit(HistoryEntry(scope: initialScope))
         tree.delegate = self
@@ -266,6 +290,75 @@ final class BrowserModel: FileTreeControllerDelegate {
 
     var canShowLocalChanges: Bool { currentGitSummary?.hasLocalChanges == true }
     var isShowingRevision: Bool { revision != nil }
+
+    // MARK: Zoom
+
+    var canZoomTextIn: Bool { textZoom < Self.textZoomLevels.last! }
+    var canZoomTextOut: Bool { textZoom > Self.textZoomLevels.first! }
+
+    func zoomTextIn() {
+        textZoom = Self.textZoomLevels.first { $0 > textZoom + 0.001 } ?? textZoom
+    }
+
+    func zoomTextOut() {
+        textZoom = Self.textZoomLevels.last { $0 < textZoom - 0.001 } ?? textZoom
+    }
+
+    func resetTextZoom() { textZoom = 1 }
+
+    private enum ZoomKind { case text, media, none }
+
+    /// What's in the middle panel, as far as zoom is concerned.
+    private var zoomKind: ZoomKind {
+        let content: PreviewContent?
+        if let revision {
+            switch revision.content {
+            case .diff?: return .text
+            case .file(let file)?: content = file
+            default: return .none
+            }
+        } else if case .loaded(let loaded) = preview {
+            content = loaded
+        } else {
+            content = nil
+        }
+        switch content {
+        case .text?, .markdown?: return .text
+        case .image?, .pdf?: return .media
+        default: return .none
+        }
+    }
+
+    private var showsText: Bool { zoomKind == .text }
+    private var showsMedia: Bool { zoomKind == .media }
+
+    func canZoom(_ command: ZoomCommand) -> Bool {
+        if showsText {
+            switch command {
+            case .zoomIn: return canZoomTextIn
+            case .zoomOut: return canZoomTextOut
+            case .actualSize: return textZoom != 1
+            }
+        }
+        return showsMedia
+    }
+
+    /// Text previews share one zoom level; images and PDFs zoom on their own.
+    func zoom(_ command: ZoomCommand) {
+        if showsText {
+            switch command {
+            case .zoomIn: zoomTextIn()
+            case .zoomOut: zoomTextOut()
+            case .actualSize: resetTextZoom()
+            }
+        } else if showsMedia, let mediaZoom {
+            switch command {
+            case .zoomIn: mediaZoom.zoomIn()
+            case .zoomOut: mediaZoom.zoomOut()
+            case .actualSize: mediaZoom.zoomToActualSize()
+            }
+        }
+    }
 
     // MARK: History and revisions
 

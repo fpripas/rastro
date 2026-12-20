@@ -6,7 +6,7 @@ Status: proposed v0.1, documentation only.
 Rastro is a fast, native, Git-aware macOS file explorer for reading local files and understanding their history. The filesystem is the workspace. Browsing must never intentionally modify visited files, directories, or Git repositories.
 
 ## Experience
-One window, three resizable areas; the preview receives most of the width. Initial layout target: 240 pt navigation, flexible preview, 280 pt inspector. Allow both side panels to collapse. Support system light/dark appearance, accessibility labels, VoiceOver, keyboard focus, and scalable text.
+One window, three resizable areas; the preview receives most of the width. Initial layout target: 240 pt navigation, flexible preview, 280 pt inspector. Allow both side panels to collapse. A status bar under the preview and inspector, which can be hidden, shows the selection's kind, size where meaningful, created and modified times, and its Git branch and status. Support system light/dark appearance, accessibility labels, VoiceOver, keyboard focus, and scalable text.
 
 ### Left — navigation
 - Start from Locations on first launch: Home, Macintosh HD, Desktop, Documents, Downloads, iCloud Drive if available, and mounted volumes. Discover actual URLs; never assume a username, disk label, or cloud provider path.
@@ -19,6 +19,7 @@ One window, three resizable areas; the preview receives most of the width. Initi
 ### Middle — preview
 - Preview on selection, without a separate Open action. Keep keyboard focus in navigation while browsing.
 - Markdown: formatted headings, lists, tables, tasks, code blocks, blockquotes, links and local relative images. Toggle rendered/source; external content is blocked by default. Mermaid/math can follow after core rendering is reliable.
+- Text zoom: rendered Markdown, Markdown source, plain text and diffs share one zoom level (zoom out, actual size, zoom in), kept until the app quits and never stored.
 - Source/text: readable monospaced text, syntax highlighting where supported; preserve original bytes and encoding, show line numbers as appropriate. JSON and CSV get readable text initially, structured views later.
 - Images and PDFs: fit/zoom with readable dimensions and page controls. Use system preview capabilities where suitable for supported types and safe fallbacks for others.
 - Directories show a minimal summary or empty selection state, never recursively calculate size by default. Binary, huge, inaccessible and unsupported files display a useful explanation instead of a frozen editor.
@@ -26,10 +27,10 @@ One window, three resizable areas; the preview receives most of the width. Initi
 - Do not edit, autosave, write caches beside files, execute document scripts, or fetch remote resources automatically.
 
 ### Right — context inspector
-- For any selection: name, type, size where meaningful, modified time, absolute path, Copy Absolute Path. A folder uses its own path.
-- In a Git working tree: display repository root/name, current branch or detached HEAD, locally configured remote (redact credentials), and available local status. Do not fetch remote information.
-- For tracked files: show paginated file-specific commits (short SHA, subject, author, date), newest first, with best-effort rename following. Select a commit to view the historical file or diff in the middle panel, with a clear return to working copy. Never checkout or modify the working tree.
-- Copy Git-relative Path when the selected item is inside a repository (relative to the nearest working tree root, slash-separated, not shell-quoted). Show a clear untracked/ignored/deleted state where determinable; history is unavailable for untracked files. Outside repositories, display ordinary metadata rather than a Git error.
+- For any selection: absolute path with Copy Absolute Path. A folder uses its own path. The name is in the preview header; type, size and times are in the status bar.
+- In a Git working tree: the status bar shows the current branch or detached HEAD and available local status; clicking the branch shows repository root/name, upstream, locally configured remotes (redact credentials) and other repository details. Do not fetch remote information.
+- For tracked files: show paginated file-specific commits (subject, date, author; the hash in a tooltip and in the commit's header when opened), newest first, with best-effort rename following. Select a commit to view the historical file or diff in the middle panel, with a clear return to working copy. Diffs show only the file's changed lines with old and new line numbers and mark skipped unchanged lines; Git's own headers and hunk lines are not shown. Never checkout or modify the working tree.
+- Copy Git-relative Path, shown with the absolute path, when the selected item is inside a repository (relative to the nearest working tree root, slash-separated, not shell-quoted). Show a clear untracked/ignored/deleted state where determinable; history is unavailable for untracked files. Outside repositories, display ordinary metadata rather than a Git error.
 - Copy plain paths to the system pasteboard. Reveal in Finder and Open With are explicit user actions only; do not launch other apps automatically.
 
 ## Keyboard contract
@@ -47,6 +48,8 @@ One window, three resizable areas; the preview receives most of the width. Initi
 | Cmd+1 / 2 / 3 | Focus navigation / preview / inspector |
 | Cmd+Shift+C | Copy absolute path |
 | Cmd+Option+C | Copy Git-relative path |
+| Cmd+Plus / Minus / 0 | Zoom in / out / actual size |
+| Cmd+/ | Show or hide the status bar |
 
 Verify conflicts with standard macOS controls; contextual arrow shortcuts apply only while navigation is focused.
 

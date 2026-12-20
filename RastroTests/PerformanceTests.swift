@@ -46,11 +46,11 @@ final class PerformanceTests: XCTestCase {
         }
     }
 
-    func testClassifyingATwoMegabyteDiff() throws {
+    func testReadingATwoMegabyteDiff() throws {
         let hunk = "@@ -1,4 +1,4 @@\n context line that stays the same\n-a removed line of ordinary source code\n+an added line of ordinary source code\n context\n"
         let text = "diff --git a/f b/f\n--- a/f\n+++ b/f\n" + String(repeating: hunk, count: 2 * 1024 * 1024 / hunk.utf8.count)
         measure(metrics: [XCTClockMetric()]) {
-            XCTAssertGreaterThan(DiffPreview(text: text, isTruncated: false).lines.count, 50_000)
+            XCTAssertGreaterThan(DiffPreview(text: text, isTruncated: false).rows.count, 50_000)
         }
     }
 

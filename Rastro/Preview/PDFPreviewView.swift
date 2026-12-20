@@ -41,6 +41,7 @@ struct PDFPreviewView: View {
                 Spacer()
             }
         }
+        .onAppear { model.mediaZoom = controller }
         .task(id: preview.id) {
             // Parsing is lazy; creating the document is quick even for large files.
             let document = PDFDocument(data: preview.data)

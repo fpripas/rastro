@@ -54,6 +54,27 @@ struct BrowserModelPreviewTests {
         })
     }
 
+    @Test func viewMenuZoomActsOnTextPreviewsOnly() async throws {
+        let model = makeModel()
+        #expect(await waitUntil { model.metadata != nil })
+        #expect(!model.canZoom(.zoomIn), "A folder summary has nothing to zoom")
+        model.zoom(.zoomIn)
+        #expect(model.textZoom == 1)
+
+        model.select(dir.url.appending(path: "README.md"))
+        #expect(await waitUntil { loadedURL(model)?.lastPathComponent == "README.md" })
+        #expect(model.canZoom(.zoomIn) && !model.canZoom(.actualSize))
+        model.zoom(.zoomIn)
+        #expect(model.textZoom == 1.1)
+        #expect(model.canZoom(.actualSize))
+
+        model.select(dir.url.appending(path: "notes.txt"))
+        #expect(await waitUntil { loadedURL(model)?.lastPathComponent == "notes.txt" })
+        #expect(model.textZoom == 1.1, "Every text preview shares the level")
+        model.zoom(.actualSize)
+        #expect(model.textZoom == 1)
+    }
+
     @Test func copiesThePlainAbsolutePath() async throws {
         let model = makeModel()
         let url = dir.url.appending(path: "with space/ünïcödé 日本.txt")

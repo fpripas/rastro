@@ -4,7 +4,7 @@
 
 A fast, native, open-source macOS file explorer with rich previews and Git awareness. No workspaces. No clutter. Just your files.
 
-> **Status:** milestones M0, M1 and M2 are implemented: browsing, previews and Git context (repository roots in the file list; branch, upstream, remotes, status and per-file history in the inspector; committed versions and diffs in the middle panel). Rastro builds from source; there is no packaged release.
+> **Status:** milestones M0, M1 and M2 are implemented: browsing, previews and Git context (repository roots in the file list; branch and status in the status bar, with upstream and remotes a click away; per-file history in the inspector; committed versions and diffs in the middle panel). Rastro builds from source; there is no packaged release.
 
 ## Navigate. Preview. Understand.
 
@@ -47,9 +47,9 @@ Git details are optional. Rastro uses an installed Git 2.31 or later: the one fr
 
 Rastro only reads repositories. It runs a short list of read-only Git commands with optional locks, hooks, fsmonitor and repository-configured helpers turned off and network access blocked, so browsing never changes a repository or Git's configuration.
 
-The inspector shows the branch (or detached commit), the upstream with ahead and behind counts as of your last fetch (Rastro never fetches), remotes with any credentials in their URLs hidden, and whether the selected file is modified, staged, untracked, ignored or conflicted; for a folder, how many files below it changed. It updates when you commit or stage elsewhere. Filter drivers such as Git LFS are switched off while Rastro reads status, so they never run.
+The status bar under the preview and inspector shows the branch (or detached commit) with ahead and behind counts as of your last fetch (Rastro never fetches), and whether the selected file is modified, staged, untracked, ignored or conflicted; for a folder, how many files below it changed. Click the branch for the repository, upstream and remotes, with any credentials in their URLs hidden. It updates when you commit or stage elsewhere. Filter drivers such as Git LFS are switched off while Rastro reads status, so they never run.
 
-For a tracked file, the inspector lists the commits that changed it, newest first, following renames, 50 at a time. Choose a commit to see what it changed or the whole file as it was, in the middle panel; choose Local Changes to compare the working copy with the last commit. Press Esc or click Working Copy to go back. Viewing history never checks anything out: committed versions are read straight from Git's object store, and external diff and textconv programs are never run. In a partial clone, versions that aren't on your Mac are reported, never downloaded.
+For a tracked file, the inspector lists the commits that changed it, newest first, following renames, 50 at a time. Choose a commit to see what it changed or the whole file as it was, in the middle panel; choose Local Changes to compare the working copy with the last commit. Changes show only the changed lines and a few around them, with old and new line numbers, and say how many unchanged lines are skipped in between. Press Esc or click Working Copy to go back. Viewing history never checks anything out: committed versions are read straight from Git's object store, and external diff and textconv programs are never run. In a partial clone, versions that aren't on your Mac are reported, never downloaded.
 
 ## Keyboard
 Arrow and Return shortcuts apply while the file list has focus.
@@ -67,6 +67,8 @@ Arrow and Return shortcuts apply while the file list has focus.
 | Cmd+1 / 2 / 3 | Focus navigation / preview / inspector |
 | Cmd+Shift+C | Copy absolute path |
 | Cmd+Option+C | Copy Git-relative path |
+| Cmd+Plus / Minus / 0 | Zoom in / out / actual size (text, Markdown and diffs share one level; images and PDFs zoom on their own) |
+| Cmd+/ | Show or hide the status bar |
 | Esc | Back to the working copy from a commit or local changes |
 
 ## Project documents

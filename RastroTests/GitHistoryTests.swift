@@ -54,28 +54,89 @@ struct GitHistoryTests {
         #expect(Array(command.arguments.suffix(3)) == ["HEAD", "--", "-n weird.txt"])
     }
 
-    @Test func diffLinesAreClassified() {
+    @Test func diffsKeepOnlyTheChangedLinesWithTheirNumbers() {
         let text = """
         diff --git a/ünï.txt b/ünï.txt
         index 1..2 100644
         --- a/ünï.txt
         +++ b/ünï.txt
-        @@ -1,3 +1,3 @@
+        @@ -3,3 +3,3 @@ func header
          same
         -old 日本
         +new 日本
         -- not a header inside a hunk
+        @@ -20,2 +20,3 @@
+         a
+        +b
+         c
         \\ No newline at end of file
-        diff --git a/bin.png b/bin.png
-        Binary files a/bin.png and b/bin.png differ
         """
         let diff = DiffPreview(text: text, isTruncated: false)
-        #expect(diff.lines.map(\.kind) == [.header, .header, .header, .header, .hunk, .context, .removed, .added, .removed, .note, .header, .note])
-        #expect(diff.addedCount == 1)
+        typealias Row = DiffPreview.Row
+        #expect(diff.rows.map(\.kind) == [.gap, .context, .removed, .added, .removed, .gap, .context, .added, .context, .note])
+        #expect(diff.rows.map(\.oldLine) == [nil, 3, 4, nil, 5, nil, 20, nil, 21, nil])
+        #expect(diff.rows.map(\.newLine) == [nil, 3, nil, 4, nil, nil, 20, 21, 22, nil])
+        #expect(diff.rows.map(\.skipped) == [2, nil, nil, nil, nil, 14, nil, nil, nil, nil])
+        #expect(diff.texts == ["", "same", "old 日本", "new 日本", "- not a header inside a hunk", "", "a", "b", "c", "No newline at end of file"])
+        #expect(!diff.text.contains("@@") && !diff.text.contains("diff --git") && !diff.text.contains("index 1..2"))
+        #expect(diff.addedCount == 2)
         #expect(diff.removedCount == 2)
-        let ns = text as NSString
-        #expect(diff.lines.allSatisfy { NSMaxRange($0.range) <= ns.length })
-        #expect(ns.substring(with: diff.lines[7].range) == "+new 日本")
+        #expect(diff.largestLineNumber == 22)
+        let ns = diff.text as NSString
+        #expect(diff.rows.allSatisfy { NSMaxRange($0.range) <= ns.length })
+    }
+
+    @Test func insertionsAtTheStartAndAfterALineCountSkippedLines() {
+        let diff = DiffPreview(text: """
+        diff --git a/f b/f
+        @@ -0,0 +1 @@
+        +first
+        @@ -5,0 +7,2 @@
+        +x
+        +y
+        """, isTruncated: false)
+        #expect(diff.rows.map(\.kind) == [.added, .gap, .added, .added])
+        #expect(diff.rows.map(\.newLine) == [1, nil, 7, 8])
+        #expect(diff.rows[1].skipped == 5)
+    }
+
+    @Test(arguments: [
+        ("diff --git a/guide.md b/docs/guide.md\nsimilarity index 100%\nrename from guide.md\nrename to docs/guide.md", ["Renamed from guide.md"]),
+        ("diff --git a/b.png b/b.png\nindex 1..2 100644\nBinary files a/b.png and b/b.png differ", ["Binary file changed"]),
+        ("diff --git a/b.png b/b.png\nnew file mode 100644\nindex 0..2\nBinary files /dev/null and b/b.png differ", ["Binary file added"]),
+        ("diff --git a/run b/run\nold mode 100644\nnew mode 100755", ["Mode changed from 100644 to 100755"]),
+        ("diff --git a/e b/e\nnew file mode 100644\nindex 0000000..e69de29", ["Empty file added"]),
+        ("diff --git a/e b/e\ndeleted file mode 100644\nindex e69de29..0000000", ["Empty file deleted"]),
+        ("", []),
+    ])
+    func headerOnlyChangesBecomeNotes(text: String, notes: [String]) {
+        let diff = DiffPreview(text: text, isTruncated: false)
+        #expect(diff.rows.allSatisfy { $0.kind == .note })
+        #expect(diff.texts == notes)
+        #expect(diff.isEmpty == notes.isEmpty)
+    }
+
+    @Test func renamesWithChangesSayWhereTheFileCameFrom() {
+        let diff = DiffPreview(text: """
+        diff --git a/old.txt b/new.txt
+        similarity index 80%
+        rename from old.txt
+        rename to new.txt
+        --- a/old.txt
+        +++ b/new.txt
+        @@ -1,2 +1,2 @@
+        -one
+        +One
+         two
+        """, isTruncated: false)
+        #expect(diff.rows.map(\.kind) == [.note, .removed, .added, .context])
+        #expect(diff.texts.first == "Renamed from old.txt")
+    }
+
+    @Test func aCutDiffSaysSo() {
+        let diff = DiffPreview(text: "diff --git a/f b/f\n@@ -1,3 +1,3 @@\n a\n-b\n+c\n d", isTruncated: true)
+        #expect(diff.rows.last?.kind == .note)
+        #expect(diff.texts.last?.hasPrefix("Changes past the first") == true)
     }
 
     @Test func committedBytesBecomePreviews() throws {
@@ -180,8 +241,8 @@ struct GitHistoryTests {
             Issue.record("Expected a diff")
             return
         }
-        #expect(rename.text.contains("rename from docs/old name.md"))
-        #expect(rename.text.contains("rename to docs/new näme.md"))
+        #expect(rename.texts.first == "Renamed from docs/old name.md")
+        #expect(!rename.text.contains("rename to"))
 
         let editChanges = GitRevisionRequest(target: target, location: summary.location, commit: edit, kind: .changes, filterOverrides: [])
         guard case .diff(let editDiff) = await inspector.revision(editChanges) else {
@@ -196,7 +257,7 @@ struct GitHistoryTests {
             Issue.record("Expected the local diff")
             return
         }
-        #expect(localDiff.text.contains("+Four"))
+        #expect(localDiff.rows.contains { $0.kind == .added && (localDiff.text as NSString).substring(with: $0.range) == "Four" })
         #expect(localDiff.addedCount == 2)
 
         let blocked = GitRevisionRequest(target: target, location: summary.location, commit: nil, kind: .changes, filterOverrides: nil)
@@ -275,11 +336,16 @@ struct GitHistoryTests {
             Issue.record("Expected the local diff")
             return
         }
-        #expect(local.text.contains("+three"))
+        #expect(zip(local.rows, local.texts).contains { $0.kind == .added && $1 == "three" })
         #expect(!local.text.contains("Binary"), "textconv or an external diff produced the output")
 
         #expect(try FilesystemSnapshot.capture(dir.url).differences(from: before) == [])
         #expect(try FileManager.default.contentsOfDirectory(atPath: markers.url.path(percentEncoded: false)) == [],
                 "a repository-configured program ran")
     }
+}
+
+extension DiffPreview {
+    /// Each row's text, as shown.
+    var texts: [String] { rows.map { (text as NSString).substring(with: $0.range) } }
 }

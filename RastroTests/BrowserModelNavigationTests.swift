@@ -55,6 +55,35 @@ struct BrowserModelNavigationTests {
         #expect(model.title == "someone")
     }
 
+    @Test func statusBarIsShownUntilHiddenAndRemembered() {
+        let model = makeModel()
+        #expect(model.isStatusBarVisible)
+        model.isStatusBarVisible = false
+        #expect(defaults.object(forKey: BrowserModel.showStatusBarKey) as? Bool == false)
+        #expect(!makeModel().isStatusBarVisible)
+        defaults.removePersistentDomain(forName: suiteName)
+    }
+
+    @Test func textZoomSharesOneLevelAndStopsAtItsLimits() {
+        let model = makeModel()
+        #expect(model.textZoom == 1)
+        #expect(!model.canZoom(.zoomIn), "Nothing to zoom while Locations is empty")
+        model.zoomTextIn()
+        #expect(model.textZoom == 1.1)
+        model.zoomTextOut()
+        model.zoomTextOut()
+        #expect(model.textZoom == 0.9)
+        for _ in 0..<20 { model.zoomTextIn() }
+        #expect(model.textZoom == BrowserModel.textZoomLevels.last)
+        #expect(!model.canZoomTextIn)
+        for _ in 0..<20 { model.zoomTextOut() }
+        #expect(model.textZoom == BrowserModel.textZoomLevels.first)
+        #expect(!model.canZoomTextOut)
+        model.resetTextZoom()
+        #expect(model.textZoom == 1)
+        #expect(defaults.dictionaryRepresentation().keys.allSatisfy { !$0.lowercased().contains("zoom") }, "Zoom is never stored")
+    }
+
     @Test func hiddenFilesPreferenceIsStoredInAppDefaults() {
         let model = makeModel()
         #expect(!model.showHiddenFiles)

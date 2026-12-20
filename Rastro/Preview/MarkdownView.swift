@@ -8,32 +8,51 @@ struct MarkdownView: View {
     let model: BrowserModel
 
     var body: some View {
+        let zoom = model.textZoom
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 14) {
+            LazyVStack(alignment: .leading, spacing: 14 * zoom) {
                 ForEach(Array(document.blocks.enumerated()), id: \.offset) { _, block in
                     MarkdownBlockView(block: block)
                 }
             }
             .textSelection(.enabled)
-            .frame(maxWidth: 860, alignment: .leading)
+            .frame(maxWidth: 860 * zoom, alignment: .leading)
             .padding(.horizontal, 28)
             .padding(.vertical, 22)
             .frame(maxWidth: .infinity)
         }
         .environment(\.openURL, OpenURLAction { LinkPolicy.open($0, model: model) })
+        .environment(\.textZoom, zoom)
+    }
+}
+
+extension EnvironmentValues {
+    /// The shared text zoom level, for views that size their own fonts.
+    @Entry var textZoom: Double = 1
+}
+
+/// System text styles at the current zoom level, so 100% matches the unzoomed styles exactly.
+enum ZoomedFont {
+    static func size(_ style: NSFont.TextStyle, _ zoom: Double) -> CGFloat {
+        NSFont.preferredFont(forTextStyle: style).pointSize * zoom
+    }
+
+    static func font(_ style: NSFont.TextStyle, _ zoom: Double, weight: Font.Weight = .regular, design: Font.Design = .default) -> Font {
+        .system(size: size(style, zoom), weight: weight, design: design)
     }
 }
 
 private struct MarkdownBlockView: View {
     let block: MarkdownBlock
+    @Environment(\.textZoom) private var zoom
 
     var body: some View {
         switch block {
         case .paragraph(let inline):
-            InlineView(inline: inline, font: .body)
+            InlineView(inline: inline, font: ZoomedFont.font(.body, zoom))
         case .heading(let level, let inline):
             VStack(alignment: .leading, spacing: 6) {
-                InlineView(inline: inline, font: Self.headingFont(level))
+                InlineView(inline: inline, font: Self.headingFont(level, zoom: zoom))
                     .padding(.top, level <= 2 ? 8 : 4)
                     .accessibilityAddTraits(.isHeader)
                 if level <= 2 { Divider() }
@@ -75,13 +94,13 @@ private struct MarkdownBlockView: View {
         }
     }
 
-    static func headingFont(_ level: Int) -> Font {
+    static func headingFont(_ level: Int, zoom: Double) -> Font {
         switch level {
-        case 1: .system(.largeTitle, weight: .bold)
-        case 2: .system(.title, weight: .bold)
-        case 3: .system(.title2, weight: .semibold)
-        case 4: .system(.title3, weight: .semibold)
-        default: .system(.headline)
+        case 1: ZoomedFont.font(.largeTitle, zoom, weight: .bold)
+        case 2: ZoomedFont.font(.title1, zoom, weight: .bold)
+        case 3: ZoomedFont.font(.title2, zoom, weight: .semibold)
+        case 4: ZoomedFont.font(.title3, zoom, weight: .semibold)
+        default: ZoomedFont.font(.headline, zoom, weight: .bold)
         }
     }
 }
@@ -89,8 +108,13 @@ private struct MarkdownBlockView: View {
 private struct ListMarker: View {
     let ordered: Bool
     let item: MarkdownListItem
+    @Environment(\.textZoom) private var zoom
 
     var body: some View {
+        marker.font(ZoomedFont.font(.body, zoom))
+    }
+
+    @ViewBuilder private var marker: some View {
         if let checked = item.isChecked {
             Image(systemName: checked ? "checkmark.square" : "square")
                 .foregroundStyle(.secondary)
@@ -130,19 +154,20 @@ private struct InlineView: View {
 private struct CodeBlockView: View {
     let language: String?
     let code: String
+    @Environment(\.textZoom) private var zoom
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if let language {
                 Text(language)
-                    .font(.caption)
+                    .font(ZoomedFont.font(.caption1, zoom))
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 12)
                     .padding(.top, 8)
             }
             ScrollView(.horizontal) {
                 Text(code)
-                    .font(.system(.callout, design: .monospaced))
+                    .font(ZoomedFont.font(.callout, zoom, design: .monospaced))
                     .fixedSize(horizontal: true, vertical: true)
                     .padding(12)
             }
@@ -154,6 +179,7 @@ private struct CodeBlockView: View {
 
 private struct TableView: View {
     let table: MarkdownTable
+    @Environment(\.textZoom) private var zoom
 
     var body: some View {
         ScrollView(.horizontal) {
@@ -183,6 +209,7 @@ private struct TableView: View {
     private func cellView(_ cell: AttributedString, column: Int) -> some View {
         let alignment = column < table.alignments.count ? table.alignments[column] : .leading
         return Text(cell)
+            .font(ZoomedFont.font(.body, zoom))
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
             .frame(maxWidth: .infinity, alignment: alignment.frameAlignment)
@@ -212,6 +239,7 @@ private extension MarkdownTable.Alignment {
 private struct MarkdownImageView: View {
     let url: URL?
     let alt: String
+    @Environment(\.textZoom) private var zoom
 
     @State private var phase: Phase = .loading
 
@@ -231,7 +259,7 @@ private struct MarkdownImageView: View {
                 Image(nsImage: image)
                     .resizable()
                     .scaledToFit()
-                    .frame(maxWidth: image.size.width)
+                    .frame(maxWidth: image.size.width * zoom)
                     .accessibilityLabel(alt.isEmpty ? String(localized: "Image") : alt)
             case .blocked:
                 placeholder(symbol: "network.slash", text: String(localized: "Remote image not loaded"))
@@ -244,7 +272,7 @@ private struct MarkdownImageView: View {
 
     private func placeholder(symbol: String, text: String) -> some View {
         Label(alt.isEmpty ? text : "\(text): \(alt)", systemImage: symbol)
-            .font(.callout)
+            .font(ZoomedFont.font(.callout, zoom))
             .foregroundStyle(.secondary)
             .padding(8)
             .background(RoundedRectangle(cornerRadius: 6).strokeBorder(.quaternary))

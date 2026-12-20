@@ -19,6 +19,7 @@ struct ImagePreviewView: View {
                 .accessibilityElement()
                 .accessibilityLabel("Image, \(preview.image.pixelWidth) by \(preview.image.pixelHeight) pixels")
         }
+        .onAppear { model.mediaZoom = zoom }
     }
 }
 
@@ -29,6 +30,33 @@ protocol Zoomable: AnyObject {
     func zoomOut()
     func zoomToFit()
     func zoomToActualSize()
+}
+
+/// Zoom out, actual size (showing the current level) and zoom in for text previews. All text
+/// previews share the level in the model.
+struct TextZoomButtons: View {
+    let model: BrowserModel
+
+    var body: some View {
+        let percent = Int((model.textZoom * 100).rounded())
+        ControlGroup {
+            Button { model.zoomTextOut() } label: { Label("Zoom Out", systemImage: "minus.magnifyingglass") }
+                .disabled(!model.canZoomTextOut)
+                .help("Zoom Out (⌘−)")
+            Button { model.resetTextZoom() } label: {
+                Text("\(percent)%").monospacedDigit().frame(minWidth: 34)
+            }
+            .help("Actual Size (⌘0)")
+            .accessibilityLabel("Actual Size")
+            .accessibilityValue("\(percent) percent")
+            Button { model.zoomTextIn() } label: { Label("Zoom In", systemImage: "plus.magnifyingglass") }
+                .disabled(!model.canZoomTextIn)
+                .help("Zoom In (⌘+)")
+        }
+        .labelStyle(.iconOnly)
+        .controlSize(.small)
+        .fixedSize()
+    }
 }
 
 struct ZoomButtons: View {
