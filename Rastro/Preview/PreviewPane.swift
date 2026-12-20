@@ -51,9 +51,11 @@ struct PreviewContentView: View {
                         }
                         .pickerStyle(.segmented)
                         .labelsHidden()
+                        .controlSize(.small)
                         .fixedSize()
                         .help("Show rendered Markdown or its source")
                     }
+                    TextZoomButtons(model: model)
                 }
                 if let document = markdown.document, model.markdownMode == .rendered {
                     MarkdownView(document: document, model: model)
@@ -66,7 +68,10 @@ struct PreviewContentView: View {
             }
         case .text(let text):
             VStack(spacing: 0) {
-                PreviewHeader(url: text.url) { TruncationLabel(text: text, note: nil) }
+                PreviewHeader(url: text.url) {
+                    TruncationLabel(text: text, note: nil)
+                    TextZoomButtons(model: model)
+                }
                 TextPreviewView(preview: text, model: model)
             }
         case .image(let image):

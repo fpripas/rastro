@@ -1,20 +1,36 @@
 import SwiftUI
 
-/// One window, three areas: navigation (left), preview (middle, most of the width), inspector (right).
+/// One window, three areas: navigation (left), preview (middle, most of the width), inspector (right),
+/// with a status bar under the preview and inspector.
 struct ContentView: View {
     @Bindable var model: BrowserModel
     @FocusState private var focusedPane: Pane?
 
     var body: some View {
+        browser
+            .sheet(isPresented: $model.isGoToFolderPresented) {
+                GoToFolderSheet(model: model)
+            }
+            .onChange(of: model.focusRequest?.id) {
+                if let pane = model.focusRequest?.pane { focusedPane = pane }
+            }
+    }
+
+    private var browser: some View {
         NavigationSplitView(columnVisibility: $model.columnVisibility) {
             FileTreeView(controller: model.tree)
                 .navigationSplitViewColumnWidth(min: 180, ideal: 240, max: 480)
         } detail: {
-            PreviewPane(model: model, focusedPane: $focusedPane)
-                .inspector(isPresented: $model.isInspectorPresented) {
-                    InspectorPane(model: model, focusedPane: $focusedPane)
-                        .inspectorColumnWidth(min: 220, ideal: 280, max: 480)
+            VStack(spacing: 0) {
+                PreviewPane(model: model, focusedPane: $focusedPane)
+                    .inspector(isPresented: $model.isInspectorPresented) {
+                        InspectorPane(model: model, focusedPane: $focusedPane)
+                            .inspectorColumnWidth(min: 220, ideal: 280, max: 480)
+                    }
+                if model.isStatusBarVisible {
+                    StatusBar(model: model)
                 }
+            }
         }
         .navigationTitle(model.title)
         .toolbar {
@@ -35,12 +51,6 @@ struct ContentView: View {
                 }
                 .help(model.isInspectorPresented ? "Hide Inspector" : "Show Inspector")
             }
-        }
-        .sheet(isPresented: $model.isGoToFolderPresented) {
-            GoToFolderSheet(model: model)
-        }
-        .onChange(of: model.focusRequest?.id) {
-            if let pane = model.focusRequest?.pane { focusedPane = pane }
         }
     }
 }

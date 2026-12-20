@@ -17,6 +17,21 @@ struct RastroCommands: Commands {
                 .disabled(!model.canCopyGitRelativePath)
         }
 
+        CommandGroup(after: .toolbar) {
+            Button(model.isStatusBarVisible ? "Hide Status Bar" : "Show Status Bar") { model.isStatusBarVisible.toggle() }
+                .keyboardShortcut("/", modifiers: .command)
+            Divider()
+            Button("Zoom In") { model.zoom(.zoomIn) }
+                .keyboardShortcut("+", modifiers: .command)
+                .disabled(!model.canZoom(.zoomIn))
+            Button("Zoom Out") { model.zoom(.zoomOut) }
+                .keyboardShortcut("-", modifiers: .command)
+                .disabled(!model.canZoom(.zoomOut))
+            Button("Actual Size") { model.zoom(.actualSize) }
+                .keyboardShortcut("0", modifiers: .command)
+                .disabled(!model.canZoom(.actualSize))
+        }
+
         CommandGroup(after: .sidebar) {
             Toggle("Show Hidden Files", isOn: Binding(
                 get: { model.showHiddenFiles },

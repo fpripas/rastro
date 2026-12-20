@@ -10,7 +10,7 @@ struct RevisionView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            RevisionBar(request: revision.request, model: model)
+            RevisionBar(request: revision.request, showsZoom: revision.isShowingDiff, model: model)
             switch revision.content {
             case nil:
                 DelayedProgressView()
@@ -40,6 +40,7 @@ struct RevisionView: View {
 
 private struct RevisionBar: View {
     let request: GitRevisionRequest
+    let showsZoom: Bool
     let model: BrowserModel
 
     var body: some View {
@@ -67,6 +68,9 @@ private struct RevisionBar: View {
                     Text("compared with the last commit").font(.callout).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer(minLength: 12)
+                if showsZoom {
+                    TextZoomButtons(model: model)
+                }
                 if request.commit != nil {
                     Picker("Show", selection: Binding(get: { request.kind }, set: { model.setRevisionKind($0) })) {
                         Text("Changes").tag(GitRevisionRequest.Kind.changes)
@@ -74,6 +78,7 @@ private struct RevisionBar: View {
                     }
                     .pickerStyle(.segmented)
                     .labelsHidden()
+                    .controlSize(.small)
                     .fixedSize()
                     .help("Show what this commit changed, or the whole file as it was")
                 }
@@ -83,6 +88,7 @@ private struct RevisionBar: View {
                     Label("Working Copy", systemImage: "arrow.uturn.backward")
                 }
                 .keyboardShortcut(.cancelAction)
+                .controlSize(.small)
                 .help("Back to the working copy (Esc)")
             }
             .padding(.horizontal, 12)
@@ -93,14 +99,16 @@ private struct RevisionBar: View {
     }
 }
 
-/// A unified diff in a read-only text view, each added, removed and hunk line tinted across the
-/// whole width.
+/// The changed lines in a read-only text view: line numbers and +/− markers in a gutter, each
+/// added and removed line tinted across the whole width, and a separator where unchanged lines
+/// are skipped. Only the file's own lines are text, so Copy never picks up the gutter.
 struct DiffView: NSViewRepresentable {
     let diff: DiffPreview
     let model: BrowserModel
 
     final class Coordinator {
         var shownID: UUID?
+        var shownZoom: Double?
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -123,7 +131,7 @@ struct DiffView: NSViewRepresentable {
         textView.usesFontPanel = false
         textView.drawsBackground = true
         textView.backgroundColor = .textBackgroundColor
-        textView.textContainerInset = NSSize(width: 6, height: 8)
+        textView.textContainerInset = NSSize(width: 0, height: 8)
         textView.isVerticallyResizable = true
         textView.isHorizontallyResizable = false
         textView.autoresizingMask = [.width]
@@ -140,33 +148,79 @@ struct DiffView: NSViewRepresentable {
     func updateNSView(_ scrollView: NSScrollView, context: Context) {
         guard let textView = scrollView.documentView as? DiffTextView else { return }
         model.previewFocusView = textView
-        guard context.coordinator.shownID != diff.id else { return }
-        context.coordinator.shownID = diff.id
-        textView.show(diff)
-        textView.setSelectedRange(NSRange(location: 0, length: 0))
-        textView.scroll(.zero)
+        let coordinator = context.coordinator
+        if coordinator.shownID != diff.id {
+            coordinator.shownID = diff.id
+            coordinator.shownZoom = model.textZoom
+            textView.show(diff, zoom: model.textZoom)
+            textView.setSelectedRange(NSRange(location: 0, length: 0))
+            textView.scroll(.zero)
+        } else if coordinator.shownZoom != model.textZoom {
+            coordinator.shownZoom = model.textZoom
+            textView.keepingTopLine { textView.show(diff, zoom: model.textZoom) }
+        }
     }
 }
 
 final class DiffTextView: NSTextView {
-    private var lines: [DiffPreview.Line] = []
+    private var rows: [DiffPreview.Row] = []
+    private var metrics = Metrics(zoom: 1, largestLineNumber: 1)
 
-    private static let font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
-    private static let boldFont = NSFont.monospacedSystemFont(ofSize: 12, weight: .semibold)
+    /// Sizes for one zoom level: the gutter holds two number columns and a marker column.
+    private struct Metrics {
+        let font: NSFont
+        let noteFont: NSFont
+        let numberFont: NSFont
+        let numberWidth: CGFloat
+        let markerWidth: CGFloat
+        let padding: CGFloat
 
-    func show(_ diff: DiffPreview) {
-        lines = diff.lines
+        init(zoom: Double, largestLineNumber: Int) {
+            let zoom = CGFloat(zoom)
+            font = NSFont.monospacedSystemFont(ofSize: 12 * zoom, weight: .regular)
+            noteFont = NSFont.systemFont(ofSize: 11 * zoom)
+            numberFont = NSFont.monospacedDigitSystemFont(ofSize: 10 * zoom, weight: .regular)
+            padding = ceil(8 * zoom)
+            // A change with no line numbers (a rename, a binary file) needs no gutter.
+            guard largestLineNumber > 0 else {
+                numberWidth = 0
+                markerWidth = 0
+                return
+            }
+            let digits = String(repeating: "0", count: max(2, String(largestLineNumber).count)) as NSString
+            numberWidth = ceil(digits.size(withAttributes: [.font: numberFont]).width) + 12 * zoom
+            markerWidth = ceil(14 * zoom)
+        }
+
+        var hasGutter: Bool { numberWidth > 0 }
+
+        var gutterWidth: CGFloat { numberWidth * 2 + markerWidth }
+        var textIndent: CGFloat { hasGutter ? gutterWidth + padding : padding * 2 }
+    }
+
+    func show(_ diff: DiffPreview, zoom: Double) {
+        rows = diff.rows
+        metrics = Metrics(zoom: zoom, largestLineNumber: diff.largestLineNumber)
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.firstLineHeadIndent = metrics.textIndent
+        paragraph.headIndent = metrics.textIndent
+        let gapParagraph = paragraph.mutableCopy() as! NSMutableParagraphStyle
+        gapParagraph.paragraphSpacingBefore = ceil(4 * zoom)
+        gapParagraph.paragraphSpacing = ceil(4 * zoom)
+
         let storage = textStorage ?? NSTextStorage()
+        let length = (diff.text as NSString).length
         storage.beginEditing()
         storage.setAttributedString(NSAttributedString(string: diff.text, attributes: [
-            .font: Self.font, .foregroundColor: NSColor.textColor,
+            .font: metrics.font, .foregroundColor: NSColor.textColor, .paragraphStyle: paragraph,
         ]))
-        for line in diff.lines where line.range.length > 0 {
-            switch line.kind {
-            case .header:
-                storage.addAttributes([.font: Self.boldFont, .foregroundColor: NSColor.secondaryLabelColor], range: line.range)
-            case .hunk, .note:
-                storage.addAttribute(.foregroundColor, value: NSColor.secondaryLabelColor, range: line.range)
+        for row in diff.rows {
+            switch row.kind {
+            case .note:
+                storage.addAttributes([.font: metrics.noteFont, .foregroundColor: NSColor.secondaryLabelColor, .paragraphStyle: gapParagraph],
+                                      range: Self.paragraphRange(of: row, length: length))
+            case .gap:
+                storage.addAttribute(.paragraphStyle, value: gapParagraph, range: Self.paragraphRange(of: row, length: length))
             case .added, .removed, .context:
                 break
             }
@@ -175,43 +229,113 @@ final class DiffTextView: NSTextView {
         needsDisplay = true
     }
 
-    private static func tint(for kind: DiffLineKind) -> NSColor? {
-        switch kind {
-        case .added: NSColor.systemGreen.withAlphaComponent(0.16)
-        case .removed: NSColor.systemRed.withAlphaComponent(0.16)
-        case .hunk: NSColor.systemBlue.withAlphaComponent(0.08)
-        case .header, .context, .note: nil
-        }
+    /// The row's text plus its newline, so paragraph attributes reach empty rows too.
+    private static func paragraphRange(of row: DiffPreview.Row, length: Int) -> NSRange {
+        NSRange(location: row.range.location, length: min(row.range.length + 1, length - row.range.location))
     }
 
-    /// Tints whole line fragments for the visible lines only.
+    /// Draws tints, gap separators and the gutter for the visible rows only.
     override func drawBackground(in rect: NSRect) {
         super.drawBackground(in: rect)
-        guard let layoutManager, let textContainer, !lines.isEmpty else { return }
+        guard let layoutManager, let textContainer, !rows.isEmpty else { return }
         let origin = textContainerOrigin
+        let length = (string as NSString).length
         let visible = rect.offsetBy(dx: -origin.x, dy: -origin.y)
         let glyphs = layoutManager.glyphRange(forBoundingRect: visible, in: textContainer)
         let characters = layoutManager.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
-        var low = 0, high = lines.count - 1
+
+        if metrics.hasGutter {
+            NSColor.separatorColor.setFill()
+            NSRect(x: metrics.gutterWidth, y: rect.minY, width: 1, height: rect.height).fill()
+        }
+
+        var low = 0, high = rows.count - 1
         while low < high {
             let mid = (low + high + 1) / 2
-            if lines[mid].range.location <= characters.location { low = mid } else { high = mid - 1 }
+            if rows[mid].range.location <= characters.location { low = mid } else { high = mid - 1 }
         }
         var index = low
-        while index < lines.count, lines[index].range.location <= NSMaxRange(characters) {
-            let line = lines[index]
+        while index < rows.count, rows[index].range.location <= NSMaxRange(characters) {
+            let row = rows[index]
             index += 1
-            guard let color = Self.tint(for: line.kind) else { continue }
-            // Include the line's newline so empty lines are tinted too.
-            let length = min(line.range.length + 1, (string as NSString).length - line.range.location)
-            guard length > 0 else { continue }
-            let glyphRange = layoutManager.glyphRange(forCharacterRange: NSRange(location: line.range.location, length: length), actualCharacterRange: nil)
-            var bounds = layoutManager.boundingRect(forGlyphRange: glyphRange, in: textContainer)
+            guard var bounds = rowBounds(row, length: length, layoutManager: layoutManager, textContainer: textContainer) else { continue }
             bounds.origin.y += origin.y
             bounds.origin.x = 0
             bounds.size.width = self.bounds.width
-            color.setFill()
-            bounds.intersection(rect).fill(using: .sourceOver)
+            guard bounds.intersects(rect) else { continue }
+            drawRow(row, in: bounds, firstLineHeight: firstLineHeight(of: row, length: length, layoutManager: layoutManager), clip: rect)
+        }
+    }
+
+    private func rowBounds(_ row: DiffPreview.Row, length: Int, layoutManager: NSLayoutManager, textContainer: NSTextContainer) -> NSRect? {
+        if row.range.location >= length {
+            let extra = layoutManager.extraLineFragmentRect
+            return extra.isEmpty ? nil : extra
+        }
+        let characters = Self.paragraphRange(of: row, length: length)
+        let glyphs = layoutManager.glyphRange(forCharacterRange: characters, actualCharacterRange: nil)
+        var bounds = NSRect.null
+        layoutManager.enumerateLineFragments(forGlyphRange: glyphs) { fragment, _, _, _, _ in
+            bounds = bounds.union(fragment)
+        }
+        return bounds.isNull ? nil : bounds
+    }
+
+    /// Height of the row's first line fragment without paragraph spacing, to centre numbers on it.
+    private func firstLineHeight(of row: DiffPreview.Row, length: Int, layoutManager: NSLayoutManager) -> CGFloat {
+        guard row.range.location < length else { return layoutManager.extraLineFragmentUsedRect.height }
+        return layoutManager.lineFragmentUsedRect(forGlyphAt: layoutManager.glyphIndexForCharacter(at: row.range.location), effectiveRange: nil).height
+    }
+
+    private func drawRow(_ row: DiffPreview.Row, in bounds: NSRect, firstLineHeight: CGFloat, clip: NSRect) {
+        switch row.kind {
+        case .added, .removed:
+            let base: NSColor = row.kind == .added ? .systemGreen : .systemRed
+            base.withAlphaComponent(0.14).setFill()
+            bounds.intersection(clip).fill(using: .sourceOver)
+            base.withAlphaComponent(0.12).setFill()
+            NSRect(x: 0, y: bounds.minY, width: metrics.gutterWidth, height: bounds.height).intersection(clip).fill(using: .sourceOver)
+        case .gap:
+            NSColor.systemBlue.withAlphaComponent(0.06).setFill()
+            bounds.intersection(clip).fill(using: .sourceOver)
+        case .context, .note:
+            break
+        }
+
+        let numberAttributes: [NSAttributedString.Key: Any] = [.font: metrics.numberFont, .foregroundColor: NSColor.secondaryLabelColor]
+        let top = bounds.minY
+        func draw(_ label: String, attributes: [NSAttributedString.Key: Any], right: CGFloat) {
+            let text = label as NSString
+            let size = text.size(withAttributes: attributes)
+            text.draw(at: NSPoint(x: right - size.width, y: top + (firstLineHeight - size.height) / 2), withAttributes: attributes)
+        }
+        let inset = 6 * (metrics.numberFont.pointSize / 10)
+        if let old = row.oldLine { draw(String(old), attributes: numberAttributes, right: metrics.numberWidth - inset) }
+        if let new = row.newLine { draw(String(new), attributes: numberAttributes, right: metrics.numberWidth * 2 - inset) }
+        if metrics.hasGutter, row.kind == .added || row.kind == .removed {
+            let color: NSColor = row.kind == .added ? .systemGreen : .systemRed
+            let marker: [NSAttributedString.Key: Any] = [.font: metrics.font, .foregroundColor: color]
+            let symbol = row.kind == .added ? "+" : "−"
+            let width = (symbol as NSString).size(withAttributes: marker).width
+            draw(symbol, attributes: marker, right: metrics.numberWidth * 2 + (metrics.markerWidth + width) / 2)
+        }
+        if row.kind == .gap {
+            let label = switch row.skipped {
+            case 1?: String(localized: "1 unchanged line")
+            case let count?: String(localized: "\(count.formatted()) unchanged lines")
+            case nil: String(localized: "Unchanged lines")
+            }
+            let attributes: [NSAttributedString.Key: Any] = [.font: metrics.noteFont, .foregroundColor: NSColor.secondaryLabelColor]
+            let size = (label as NSString).size(withAttributes: attributes)
+            let x = metrics.textIndent
+            (label as NSString).draw(at: NSPoint(x: x, y: bounds.midY - size.height / 2), withAttributes: attributes)
+            let dash = NSBezierPath()
+            dash.move(to: NSPoint(x: x + size.width + metrics.padding, y: bounds.midY.rounded() + 0.5))
+            dash.line(to: NSPoint(x: bounds.maxX - metrics.padding, y: bounds.midY.rounded() + 0.5))
+            dash.setLineDash([3, 3], count: 2, phase: 0)
+            dash.lineWidth = 1
+            NSColor.separatorColor.setStroke()
+            dash.stroke()
         }
     }
 }

@@ -10,6 +10,7 @@ struct TextPreviewView: NSViewRepresentable {
     final class Coordinator {
         var shownID: UUID?
         var shownURL: String?
+        var shownZoom: Double?
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -33,7 +34,7 @@ struct TextPreviewView: NSViewRepresentable {
         textView.drawsBackground = true
         textView.backgroundColor = .textBackgroundColor
         textView.textColor = .textColor
-        textView.font = Self.font
+        textView.font = Self.font(zoom: model.textZoom)
         textView.textContainerInset = NSSize(width: 6, height: 8)
         textView.isVerticallyResizable = true
         textView.isHorizontallyResizable = false
@@ -56,16 +57,29 @@ struct TextPreviewView: NSViewRepresentable {
     func updateNSView(_ scrollView: NSScrollView, context: Context) {
         guard let textView = scrollView.documentView as? NSTextView else { return }
         model.previewFocusView = textView
-        guard context.coordinator.shownID != preview.id else { return }
+        let zoom = model.textZoom
+        let ruler = scrollView.verticalRulerView as? LineNumberRulerView
+        guard context.coordinator.shownID != preview.id else {
+            if context.coordinator.shownZoom != zoom {
+                context.coordinator.shownZoom = zoom
+                textView.keepingTopLine {
+                    textView.font = Self.font(zoom: zoom)
+                    ruler?.zoom = zoom
+                }
+            }
+            return
+        }
         let sameFile = context.coordinator.shownURL == preview.url.pathKey
         let origin = scrollView.contentView.bounds.origin
         context.coordinator.shownID = preview.id
         context.coordinator.shownURL = preview.url.pathKey
+        context.coordinator.shownZoom = zoom
 
         textView.string = preview.text
-        textView.font = Self.font
+        textView.font = Self.font(zoom: zoom)
         textView.textColor = .textColor
-        (scrollView.verticalRulerView as? LineNumberRulerView)?.lineStarts = preview.lineStarts
+        ruler?.zoom = zoom
+        ruler?.lineStarts = preview.lineStarts
 
         if sameFile {
             textView.scroll(origin)
@@ -75,20 +89,48 @@ struct TextPreviewView: NSViewRepresentable {
         }
     }
 
-    static let font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
+    static func font(zoom: Double) -> NSFont {
+        NSFont.monospacedSystemFont(ofSize: 12 * zoom, weight: .regular)
+    }
+}
+
+extension NSTextView {
+    /// Keeps the line at the top of the view in place while `change` relays out the text.
+    func keepingTopLine(_ change: () -> Void) {
+        guard let layoutManager, let textContainer, let scrollView = enclosingScrollView, (string as NSString).length > 0 else {
+            return change()
+        }
+        let top = scrollView.contentView.bounds.minY - textContainerOrigin.y
+        let glyph = layoutManager.glyphIndex(for: NSPoint(x: 0, y: max(0, top)), in: textContainer)
+        let character = layoutManager.characterIndexForGlyph(at: glyph)
+        change()
+        guard character < (string as NSString).length else { return }
+        let rect = layoutManager.lineFragmentRect(forGlyphAt: layoutManager.glyphIndexForCharacter(at: character), effectiveRange: nil)
+        scroll(NSPoint(x: 0, y: rect.minY + textContainerOrigin.y))
+    }
 }
 
 /// Draws line numbers for the visible part of the text only.
 final class LineNumberRulerView: NSRulerView {
     var lineStarts: [Int] = [0] {
+        didSet { updateThickness() }
+    }
+
+    var zoom: Double = 1 {
         didSet {
-            let digits = String(max(lineStarts.count, 1)).count
-            ruleThickness = max(32, CGFloat(digits) * 7 + 16)
-            needsDisplay = true
+            guard zoom != oldValue else { return }
+            font = NSFont.monospacedDigitSystemFont(ofSize: 10 * zoom, weight: .regular)
+            updateThickness()
         }
     }
 
-    private let font = NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .regular)
+    private var font = NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .regular)
+
+    private func updateThickness() {
+        let digits = String(max(lineStarts.count, 1)).count
+        ruleThickness = max(32 * zoom, (CGFloat(digits) * 7 + 16) * zoom).rounded(.up)
+        needsDisplay = true
+    }
 
     init(scrollView: NSScrollView, textView: NSTextView) {
         super.init(scrollView: scrollView, orientation: .verticalRuler)
