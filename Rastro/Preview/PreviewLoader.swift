@@ -107,21 +107,8 @@ enum PreviewLoader {
                 }
                 let result = try SafeFileReader.read(target, limit: limits.textBytes)
                 try Task.checkCancellation()
-                guard let decoded = TextDecoder.decode(result.data, isTruncated: result.isTruncated) else {
-                    return unavailable(.binary, kind: kind, size: size)
-                }
-                let text = TextPreview(
-                    url: url,
-                    text: decoded.text,
-                    encodingName: decoded.encodingName,
-                    lineStarts: TextDecoder.lineStarts(of: decoded.text),
-                    displayedBytes: result.data.count,
-                    totalBytes: result.totalSize
-                )
-                guard route == .markdown else { return .text(text) }
-                let renderable = !result.isTruncated && result.data.count <= limits.markdownRenderBytes
-                let document = renderable ? MarkdownDocument.parse(decoded.text, baseURL: url) : nil
-                return .markdown(MarkdownPreview(source: text, document: document))
+                return textContent(result.data, totalSize: result.totalSize, url: url, isMarkdown: route == .markdown, limits: limits)
+                    ?? unavailable(.binary, kind: kind, size: size)
             }
         } catch let error as FileReadError {
             switch error {
@@ -134,6 +121,68 @@ enum PreviewLoader {
             }
         } catch {
             return unavailable(.readError(String(localized: "Cancelled.")), kind: kind, size: size)
+        }
+    }
+
+    /// Text or Markdown from bytes already read; nil when they are binary.
+    private static func textContent(_ data: Data, totalSize: Int64, url: URL, isMarkdown: Bool, limits: Limits) -> PreviewContent? {
+        let isTruncated = Int64(data.count) < totalSize
+        guard let decoded = TextDecoder.decode(data, isTruncated: isTruncated) else { return nil }
+        let text = TextPreview(
+            url: url,
+            text: decoded.text,
+            encodingName: decoded.encodingName,
+            lineStarts: TextDecoder.lineStarts(of: decoded.text),
+            displayedBytes: data.count,
+            totalBytes: totalSize
+        )
+        guard isMarkdown else { return .text(text) }
+        let renderable = !isTruncated && data.count <= limits.markdownRenderBytes
+        let document = renderable ? MarkdownDocument.parse(decoded.text, baseURL: url) : nil
+        return .markdown(MarkdownPreview(source: text, document: document))
+    }
+
+    /// How many bytes of a file named like `url` a preview needs, or nil when there's no preview
+    /// for that type. Used before reading a file from Git, which has no file on disk to inspect.
+    static func byteLimit(for url: URL, limits: Limits = .standard) -> Int? {
+        switch PreviewRouter.kind(for: url, contentType: UTType(filenameExtension: url.pathExtension)) {
+        case .unsupported: nil
+        case .pdf: Int(limits.pdfBytes)
+        case .image: Int(limits.imageBytes)
+        case .markdown, .text, .sniff: limits.textBytes
+        }
+    }
+
+    /// A preview of bytes already in memory, such as a file as committed in Git. `url` names the
+    /// file (its type comes from the extension); `totalSize` is larger than `data` when it was cut short.
+    static func content(of data: Data, totalSize: Int64, url: URL, limits: Limits = .standard) -> PreviewContent {
+        let type = UTType(filenameExtension: url.pathExtension)
+        let kind = type?.localizedDescription
+        let name = url.lastPathComponent
+        func unavailable(_ reason: UnavailablePreview.Reason) -> PreviewContent {
+            .unavailable(UnavailablePreview(url: url, name: name, kind: kind, size: totalSize > 0 ? totalSize : nil, reason: reason))
+        }
+        let isTruncated = Int64(data.count) < totalSize
+        switch PreviewRouter.kind(for: url, contentType: type) {
+        case .unsupported:
+            return unavailable(.unsupportedType)
+        case .pdf:
+            guard !isTruncated else { return unavailable(.tooLarge(limit: limits.pdfBytes)) }
+            return .pdf(PDFPreview(url: url, data: data))
+        case .image:
+            guard !isTruncated else { return unavailable(.tooLarge(limit: limits.imageBytes)) }
+            do {
+                let image = try ImageDecoder.decode(data, maxPixelSize: limits.imageDisplayPixels, maxSourcePixels: limits.imageSourcePixels)
+                return .image(ImagePreview(url: url, image: image, fileSize: totalSize))
+            } catch .tooManyPixels {
+                return unavailable(.tooLarge(limit: limits.imageBytes))
+            } catch {
+                return unavailable(.undecodable)
+            }
+        case .markdown, .text, .sniff:
+            let route = PreviewRouter.kind(for: url, contentType: type)
+            return textContent(data, totalSize: totalSize, url: url, isMarkdown: route == .markdown, limits: limits)
+                ?? unavailable(.binary)
         }
     }
 

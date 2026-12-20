@@ -28,7 +28,7 @@ Done, with these items deliberately left for later: syntax highlighting and Cmd+
 - Verify non-invasive and offline behavior, malformed inputs, accessibility, responsiveness and cancellation.
 Exit: every MVP acceptance criterion in SPEC.md passes or the documented limitation is explicitly accepted.
 
-Progress: repository detection (including nested repositories, linked worktrees and submodules), root markers in the file list, Copy Git-relative Path, branch/upstream/remote details and tracked, untracked, ignored and changed status are done.
+Progress: repository detection (including nested repositories, linked worktrees and submodules), root markers in the file list, Copy Git-relative Path, branch/upstream/remote details, tracked, untracked, ignored and changed status, and per-file history with committed versions, commit diffs and local diffs are done.
 
 ## M3 — First public release
 - macOS packaging and compatibility validation, release notes, screenshots and install instructions.

@@ -31,6 +31,11 @@ struct RastroCommands: Commands {
             Button("Focus Inspector") { model.focus(.inspector) }
                 .keyboardShortcut("3", modifiers: .command)
             Divider()
+            Button("Show Local Changes") { model.showLocalChanges() }
+                .disabled(!model.canShowLocalChanges)
+            Button("Back to Working Copy") { model.showWorkingCopy() }
+                .disabled(!model.isShowingRevision)
+            Divider()
         }
 
         // ⌘←, ⌘→ and ⌘↑ are handled by the file list itself, so they keep their text meaning elsewhere.

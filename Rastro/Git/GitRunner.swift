@@ -40,7 +40,11 @@ struct GitOutput: Sendable {
 /// to Git configuration (the user's, the system's or a repository's) or anywhere else.
 enum GitSafety {
     /// Read-only subcommands. Anything else is refused before a process starts.
-    static let allowedSubcommands: Set<String> = ["rev-parse", "status", "config"]
+    static let allowedSubcommands: Set<String> = ["rev-parse", "status", "config", "log", "show", "diff", "cat-file"]
+    /// Added to every command that can produce a diff, whatever the caller passes: no external
+    /// diff programs, no textconv programs, no color codes.
+    static let diffSafetyArguments = ["--no-ext-diff", "--no-textconv", "--no-color"]
+    static let diffSubcommands: Set<String> = ["log", "show", "diff"]
     /// `git config` may only read: these options, plus one pattern.
     static let configReadOptions: Set<String> = ["--null", "--get-regexp"]
 
@@ -50,10 +54,12 @@ enum GitSafety {
     static let forbiddenOptionPrefixes = [
         "--output", "--exec", "--upload-pack", "--receive-pack", "--write", "--edit", "--global",
         "--system", "--local", "--worktree", "--file", "--blob", "--add", "--unset", "--replace",
-        "--rename-section", "--remove-section", "--ext-diff", "--textconv", "--filters",
+        "--rename-section", "--remove-section", "--ext-diff", "--textconv", "--filters", "--no-index", "--batch",
+        "--follow-symlinks",
         "--open-files-in-pager", "--paginate",
     ]
-    static let forbiddenShortOptions: Set<String> = ["-o", "-O", "-e", "-f"]
+    /// Short options refused anywhere in a cluster (`-zO`) or with an attached value (`-O/tmp/x`).
+    static let forbiddenShortOptions: Set<Character> = ["o", "O", "e", "f"]
 
     /// Prepended to every command. Command-line configuration outranks every config file, so a
     /// repository's own config can't turn these back on.
@@ -65,6 +71,7 @@ enum GitSafety {
         "-c", "core.untrackedCache=false",
         "-c", "core.hooksPath=/dev/null",
         "-c", "core.pager=cat",
+        "-c", "core.quotePath=false",   // show non-ASCII names as they are in diff headers
         "-c", "credential.helper=",
         "-c", "log.showSignature=false",
         "-c", "status.submoduleSummary=false",
@@ -103,8 +110,16 @@ enum GitSafety {
         }
         for argument in arguments.dropFirst().prefix(while: { $0 != "--" }) where argument.hasPrefix("-") {
             let name = argument.split(separator: "=", maxSplits: 1).first.map(String.init) ?? argument
-            if forbiddenShortOptions.contains(name) || forbiddenOptionPrefixes.contains(where: { name == $0 || name.hasPrefix($0 + "-") }) {
+            let isShortCluster = !name.hasPrefix("--")
+            if isShortCluster ? name.dropFirst().contains(where: forbiddenShortOptions.contains)
+                : forbiddenOptionPrefixes.contains(where: { name == $0 || name.hasPrefix($0 + "-") }) {
                 throw .disallowed(argument)
+            }
+        }
+        if subcommand == "cat-file" {
+            // Only `cat-file blob|-s <commit>:<path>`: raw bytes, never filtered or converted.
+            guard arguments.count == 3, ["blob", "-s"].contains(arguments[1]), isObjectPath(arguments[2]) else {
+                throw .disallowed(arguments.joined(separator: " "))
             }
         }
         if subcommand == "config" {
@@ -114,6 +129,23 @@ enum GitSafety {
                 throw .disallowed(arguments.joined(separator: " "))
             }
         }
+    }
+
+    /// A full commit hash, a colon, then a path.
+    static func isObjectPath(_ argument: String) -> Bool {
+        guard let colon = argument.firstIndex(of: ":") else { return false }
+        let hash = argument[..<colon]
+        return isCommitHash(String(hash))
+    }
+
+    static func isCommitHash(_ value: String) -> Bool {
+        (value.count == 40 || value.count == 64) && value.allSatisfy(\.isHexDigit)
+    }
+
+    /// The arguments as run: diff-capable commands get `diffSafetyArguments` right after the subcommand.
+    static func prepared(_ arguments: [String]) -> [String] {
+        guard let subcommand = arguments.first, diffSubcommands.contains(subcommand) else { return arguments }
+        return [subcommand] + diffSafetyArguments + arguments.dropFirst()
     }
 
     /// Per-command `-c` settings may only switch filter drivers off.
@@ -149,7 +181,7 @@ struct GitRunner: Sendable {
         do {
             let output = try await ProcessRunner.run(
                 executable: executable.url,
-                arguments: GitSafety.globalArguments + overrides.flatMap { ["-c", $0] } + command.arguments,
+                arguments: GitSafety.globalArguments + overrides.flatMap { ["-c", $0] } + GitSafety.prepared(command.arguments),
                 directory: directory,
                 environment: environment,
                 outputLimit: command.outputLimit,

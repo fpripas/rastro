@@ -17,6 +17,23 @@ struct GitSummary: Sendable, Equatable {
     var statusNote: String?
     var remotes: [GitRemote] = []
     var isPartialClone = false
+    /// `-c` settings that switch the repository's filters off; nil when that isn't possible.
+    var filterOverrides: [String]?
+
+    /// History and diffs are offered for files Git tracks, once there is a commit.
+    var hasHistory: Bool {
+        guard !location.isFolder, branch?.commit != nil, case .file(let state) = status else { return false }
+        return state.isTracked
+    }
+
+    var hasLocalChanges: Bool {
+        guard hasHistory, case .file(.changed) = status else { return false }
+        return true
+    }
+}
+
+struct GitFailure: Error, Sendable, Equatable {
+    let message: String
 }
 
 /// The only entry point the app uses for Git. Everything here is asynchronous, bounded and
@@ -69,6 +86,7 @@ struct GitInspector: Sendable {
             let config = GitConfigSnapshot.parse(try await runner.run(GitConfigSnapshot.command, in: root).stdout)
             summary.remotes = config.remotes
             summary.isPartialClone = config.isPartialClone
+            summary.filterOverrides = config.filterOverrides
             guard let overrides = config.filterOverrides else {
                 summary.statusNote = String(localized: "Status isn’t shown because this repository configures a filter that Rastro can’t safely switch off.")
                 return summary
@@ -86,6 +104,73 @@ struct GitInspector: Sendable {
             summary.statusNote = Self.message(for: error)
         }
         return summary
+    }
+
+    /// Commits that changed one file, newest first.
+    func history(_ request: GitHistoryRequest) async -> Result<GitHistoryPage, GitFailure> {
+        let state = Performance.signposter.beginInterval("Git History")
+        defer { Performance.signposter.endInterval("Git History", state) }
+        let runner: GitRunner
+        switch await makeRunner() {
+        case .success(let value): runner = value
+        case .failure(let unavailable): return .failure(GitFailure(message: unavailable.message))
+        }
+        do {
+            let output = try await runner.run(GitHistory.command(request), in: request.location.repository.rootURL)
+            guard output.succeeded else { return .failure(GitFailure(message: output.errorSummary)) }
+            return .success(GitHistory.parse(output.stdout, request: request, isTruncated: output.isTruncated))
+        } catch {
+            return .failure(GitFailure(message: Self.message(for: error)))
+        }
+    }
+
+    /// The file as committed, what a commit changed, or the local changes, for the middle panel.
+    func revision(_ request: GitRevisionRequest) async -> GitRevisionContent {
+        let state = Performance.signposter.beginInterval("Git Revision")
+        defer { Performance.signposter.endInterval("Git Revision", state) }
+        let runner: GitRunner
+        switch await makeRunner() {
+        case .success(let value): runner = value
+        case .failure(let unavailable): return .unavailable(unavailable.message)
+        }
+        let root = request.location.repository.rootURL
+        do {
+            guard let commit = request.commit else {
+                guard let overrides = request.filterOverrides else {
+                    return .unavailable(String(localized: "Local changes aren’t shown because this repository configures a filter that Rastro can’t safely switch off."))
+                }
+                let output = try await runner.run(GitRevision.localDiffCommand(request.location), in: root, overrides: overrides)
+                guard output.succeeded else { return .unavailable(output.errorSummary) }
+                return .diff(DiffPreview(text: output.text, isTruncated: output.isTruncated))
+            }
+            switch request.kind {
+            case .changes:
+                let output = try await runner.run(GitRevision.commitDiffCommand(commit), in: root)
+                guard output.succeeded else { return .unavailable(output.errorSummary) }
+                return .diff(DiffPreview(text: output.text, isTruncated: output.isTruncated))
+            case .file:
+                if commit.change == .deleted {
+                    return .unavailable(String(localized: "This commit deleted the file."))
+                }
+                let name = request.target.deletingLastPathComponent().appending(path: (commit.path as NSString).lastPathComponent)
+                guard let limit = PreviewLoader.byteLimit(for: name) else {
+                    return .file(PreviewLoader.content(of: Data(), totalSize: 0, url: name))
+                }
+                let output = try await runner.run(GitRevision.fileCommand(commit, limit: limit), in: root)
+                guard output.succeeded else { return .unavailable(output.errorSummary) }
+                var total = Int64(output.stdout.count)
+                if output.isTruncated {
+                    let size = try await runner.run(GitRevision.sizeCommand(commit), in: root)
+                    total = Int64(size.text.trimmingCharacters(in: .whitespacesAndNewlines)) ?? total + 1
+                }
+                try Task.checkCancellation()
+                return .file(PreviewLoader.content(of: output.stdout, totalSize: total, url: name))
+            }
+        } catch let error as GitError {
+            return .unavailable(Self.message(for: error))
+        } catch {
+            return .unavailable(Self.message(for: .cancelled))
+        }
     }
 
     static func message(for error: GitError) -> String {

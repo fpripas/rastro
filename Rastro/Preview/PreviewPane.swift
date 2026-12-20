@@ -15,7 +15,11 @@ struct PreviewPane: View {
             case .loading:
                 DelayedProgressView()
             case .loaded(let content):
-                PreviewContentView(content: content, model: model, focusedPane: focusedPane)
+                if let revision = model.revision {
+                    RevisionView(revision: revision, model: model, focusedPane: focusedPane)
+                } else {
+                    PreviewContentView(content: content, model: model, focusedPane: focusedPane)
+                }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -23,7 +27,7 @@ struct PreviewPane: View {
     }
 }
 
-private struct PreviewContentView: View {
+struct PreviewContentView: View {
     let content: PreviewContent
     @Bindable var model: BrowserModel
     var focusedPane: FocusState<Pane?>.Binding

@@ -24,13 +24,17 @@ struct GitNonInvasiveTests {
             ".gitignore": "build/\n*.log\n",
             "src/main.swift": "print(1)\n",
             "with space/ünïcödé.txt": "u\n",
+            "README.md": "# Repo\n",
         ])
+        try fixture.write(["README.md": "# Repo\n\nOne\n"], in: repo)
+        try fixture.commitAll(in: repo, message: "Second")
         try fixture.makeRepository(at: repo.appending(path: "nested"), files: ["inner.txt": "i\n"])
         try fixture.run(["worktree", "add", "-q", "-b", "feature", "../linked"], in: repo)
         try dir.file("repo/build/output.o", "o\n")
         try dir.file("repo/debug.log", "l\n")
         try dir.file("repo/untracked.txt", "u\n")
         try dir.file("repo/src/main.swift", "print(2)\n") // modified, unstaged
+        try dir.file("repo/README.md", "# Repo\n\nTwo\n") // modified, same size
 
         // Repository and user config that would run programs if Git honored them.
         try fixture.run(["config", "core.fsmonitor", try Self.tripwire("repo-fsmonitor", markers: markers, scripts: scripts)], in: repo)
@@ -40,7 +44,11 @@ struct GitNonInvasiveTests {
         try fixture.run(["config", "filter.evil.clean", try Self.tripwire("repo-filter-clean", markers: markers, scripts: scripts)], in: repo)
         try fixture.run(["config", "filter.evil.process", try Self.tripwire("repo-filter-process", markers: markers, scripts: scripts)], in: repo)
         try fixture.run(["config", "filter.evil.required", "true"], in: repo)
-        try dir.file("repo/.gitattributes", "*.swift filter=evil\n*.txt filter=userfilter\n")
+        try fixture.run(["config", "diff.external", try Self.tripwire("repo-diff-external", markers: markers, scripts: scripts)], in: repo)
+        try fixture.run(["config", "diff.evil.textconv", try Self.tripwire("repo-textconv", markers: markers, scripts: scripts)], in: repo)
+        try fixture.run(["config", "gpg.program", try Self.tripwire("repo-gpg", markers: markers, scripts: scripts)], in: repo)
+        try fixture.run(["config", "log.showSignature", "true"], in: repo)
+        try dir.file("repo/.gitattributes", "*.swift filter=evil diff=evil\n*.txt filter=userfilter diff=evil\n*.md filter=evil diff=evil\n")
         try dir.file("repo/with space/ünïcödé.txt", "x\n") // same size as committed
         // A partial clone whose promisor remote would run a program if Git ever tried to fetch.
         let promisor = try fixture.makeRepository(at: dir.url.appending(path: "promisor"), files: ["p.txt": "p\n"])
@@ -79,15 +87,36 @@ struct GitNonInvasiveTests {
         // The real model and tree: browse the repository and select every row.
         let defaults = UserDefaults(suiteName: "RastroTests.\(UUID().uuidString)")!
         let model = BrowserModel(defaults: defaults, homeURL: dir.url, initialScope: .folder(repo), discoversLocations: false,
-                                 loadGit: { await inspector.state(for: $0) })
+                                 loadGit: { await inspector.state(for: $0) },
+                                 loadHistory: { await inspector.history($0) },
+                                 loadRevision: { await inspector.revision($0) })
         model.showHiddenFiles = true
         let outline = model.tree.outlineView
         _ = await waitUntil { outline.numberOfRows > 5 }
+        var revisions = 0
         for row in 0..<outline.numberOfRows {
             outline.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
             let target = model.target
             _ = await waitUntil(timeout: .seconds(2)) { model.gitTarget?.pathKey == target?.pathKey }
+            // History, each commit as a file and as changes, and local changes.
+            guard model.currentGitSummary?.hasHistory == true else { continue }
+            _ = await waitUntil(timeout: .seconds(2)) { model.fileHistory?.isLoading == false }
+            for commit in model.fileHistory?.page?.commits ?? [] {
+                for kind in [GitRevisionRequest.Kind.file, .changes] {
+                    model.setRevisionKind(kind)
+                    model.showRevision(commit)
+                    _ = await waitUntil(timeout: .seconds(2)) { model.revision?.content != nil }
+                    revisions += 1
+                }
+            }
+            if model.canShowLocalChanges {
+                model.showLocalChanges()
+                _ = await waitUntil(timeout: .seconds(2)) { model.revision?.content != nil }
+                revisions += 1
+            }
+            model.showWorkingCopy()
         }
+        #expect(revisions >= 7) // .gitignore: 1 commit × 2; README.md: 2 commits × 2 and local changes
         try await Task.sleep(for: .milliseconds(300))
 
         #expect(try FilesystemSnapshot.capture(dir.url).differences(from: before) == [])
