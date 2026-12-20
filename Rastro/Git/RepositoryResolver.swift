@@ -25,6 +25,8 @@ struct GitLocation: Sendable, Equatable {
     let repository: GitRepository
     /// Relative to the working tree root, slash-separated and not quoted; "." for the root itself.
     let relativePath: String
+    /// A real folder (not a file or a symbolic link).
+    let isFolder: Bool
 }
 
 enum RepositoryResolution: Sendable, Equatable {
@@ -91,7 +93,8 @@ enum RepositoryResolver {
             commonDirectory: URL(filePath: lines[4], directoryHint: .isDirectory),
             superprojectURL: superproject
         )
-        return .inside(GitLocation(repository: repository, relativePath: relativePath(prefix: prefix, item: item, itemIsFolder: itemIsFolder)))
+        let path = relativePath(prefix: prefix, item: item, itemIsFolder: itemIsFolder)
+        return .inside(GitLocation(repository: repository, relativePath: path, isFolder: itemIsFolder))
     }
 
     /// Git reports the root by its physical path (/private/tmp rather than /tmp, link targets rather

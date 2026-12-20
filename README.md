@@ -4,7 +4,7 @@
 
 A fast, native, open-source macOS file explorer with rich previews and Git awareness. No workspaces. No clutter. Just your files.
 
-> **Status:** milestones M0 and M1 are implemented, and Git awareness (M2) is in progress: repository roots are marked in the file list, and the inspector shows the repository and copies Git-relative paths. Rastro builds from source; there is no packaged release.
+> **Status:** milestones M0 and M1 are implemented, and Git awareness (M2) is in progress: repository roots are marked in the file list, and the inspector shows the repository, branch, upstream, remotes and each item's status, and copies Git-relative paths. Rastro builds from source; there is no packaged release.
 
 ## Navigate. Preview. Understand.
 
@@ -46,6 +46,8 @@ UI tests take over the keyboard and screen for about a minute.
 Git details are optional. Rastro uses an installed Git 2.31 or later: the one from Xcode or the Command Line Tools, or Homebrew's. It never runs `/usr/bin/git`, which offers to install Apple's developer tools when they are missing. Without Git, browsing and previews work as usual.
 
 Rastro only reads repositories. It runs a short list of read-only Git commands with optional locks, hooks, fsmonitor and repository-configured helpers turned off and network access blocked, so browsing never changes a repository or Git's configuration.
+
+The inspector shows the branch (or detached commit), the upstream with ahead and behind counts as of your last fetch (Rastro never fetches), remotes with any credentials in their URLs hidden, and whether the selected file is modified, staged, untracked, ignored or conflicted; for a folder, how many files below it changed. It updates when you commit or stage elsewhere. Filter drivers such as Git LFS are switched off while Rastro reads status, so they never run.
 
 ## Keyboard
 Arrow and Return shortcuts apply while the file list has focus.

@@ -21,6 +21,47 @@ struct GitSafetyTests {
         #expect(throws: GitError.self) { try GitSafety.validate(arguments) }
     }
 
+    @Test(arguments: [
+        ["config", "user.name", "x"], ["config", "--add", "a.b", "c"], ["config", "--unset", "a.b"],
+        ["config", "--global", "--get-regexp", "x"], ["config", "--file", "/tmp/x", "--get-regexp", "x"],
+        ["config", "--get-regexp", "a", "b"], ["config", "--null"], ["config", "--edit"], ["config", "--remove-section", "x"],
+    ])
+    func configMayOnlyRead(arguments: [String]) {
+        #expect(throws: GitError.self) { try GitSafety.validate(arguments) }
+    }
+
+    @Test func outputCutAtItsLimitStillCounts() async throws {
+        let fixture = try await GitFixture.make()
+        let dir = try TemporaryDirectory()
+        let files = Dictionary(uniqueKeysWithValues: (0..<400).map { ("untracked-\($0)-\(String(repeating: "x", count: 40)).txt", "x\n") })
+        let repo = try fixture.makeRepository(at: dir.url.appending(path: "repo"), files: ["a.txt": "a\n"])
+        try fixture.write(files, in: repo)
+        var command = GitStatusReport.command(relativePath: ".", isFolder: true)
+        command.outputLimit = 4096
+        let output = try await fixture.runner.run(command, in: repo)
+        #expect(output.isTruncated)
+        #expect(output.succeeded)
+        let status = GitStatusReport.parse(output.stdout, isTruncated: true).status(for: ".", isFolder: true)
+        guard case .folder(let summary) = status else {
+            Issue.record("Expected a folder summary")
+            return
+        }
+        #expect(summary.isTruncated)
+        #expect(summary.untracked > 0 && summary.untracked < 400)
+        #expect(summary.title.hasSuffix("+ untracked"))
+    }
+
+    @Test func overridesMayOnlySwitchFiltersOff() throws {
+        try GitSafety.validate(overrides: ["filter.lfs.clean=", "filter.lfs.smudge=", "filter.x.y.process=", "filter.lfs.required=false"])
+        for override in ["filter.lfs.clean=/bin/evil", "core.fsmonitor=/bin/evil", "filter.lfs.required=true",
+                         "alias.x=!evil", "filter.lfs.clean", "core.hooksPath=/tmp"] {
+            #expect(throws: GitError.self, "\(override)") { try GitSafety.validate(overrides: [override]) }
+        }
+        try GitSafety.validate(GitConfigSnapshot.command.arguments)
+        try GitSafety.validate(GitStatusReport.command(relativePath: "-o weird --output name", isFolder: false).arguments)
+        try GitSafety.validate(GitStatusReport.command(relativePath: ".", isFolder: true).arguments)
+    }
+
     @Test func pathsAfterTheSeparatorAreNotOptions() throws {
         try GitSafety.validate(["rev-parse", "--show-toplevel", "--", "--output", "-o"])
         try GitSafety.validate(RepositoryResolver.command.arguments)

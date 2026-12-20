@@ -10,12 +10,14 @@ import Foundation
 final class FileSystemWatcher {
     private let source: any DispatchSourceFileSystemObject
 
-    init?(url: URL, handler: @escaping @MainActor () -> Void) {
+    static let allEvents: DispatchSource.FileSystemEvent = [.write, .extend, .attrib, .delete, .rename, .link, .revoke]
+
+    init?(url: URL, events: DispatchSource.FileSystemEvent = allEvents, handler: @escaping @MainActor () -> Void) {
         let fd = open(url.path(percentEncoded: false), O_EVTONLY | O_CLOEXEC)
         guard fd >= 0 else { return nil }
         let source = DispatchSource.makeFileSystemObjectSource(
             fileDescriptor: fd,
-            eventMask: [.write, .extend, .attrib, .delete, .rename, .link, .revoke],
+            eventMask: events,
             queue: .main
         )
         source.setEventHandler {

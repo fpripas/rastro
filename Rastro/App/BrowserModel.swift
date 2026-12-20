@@ -39,6 +39,8 @@ final class BrowserModel: FileTreeControllerDelegate {
     static let fileChangeDelay: Duration = .milliseconds(200)
     /// Git runs only once the selection rests this long, so key-repeat browsing starts no processes.
     static let gitDelay: Duration = .milliseconds(60)
+    /// Changes inside the Git directory (index, HEAD, refs) are coalesced for this long.
+    static let gitChangeDelay: Duration = .milliseconds(300)
 
     private(set) var scope: Scope
     private(set) var selection: URL?
@@ -80,6 +82,9 @@ final class BrowserModel: FileTreeControllerDelegate {
     @ObservationIgnored private var previewTask: Task<Void, Never>?
     @ObservationIgnored private var metadataTask: Task<Void, Never>?
     @ObservationIgnored private var gitTask: Task<Void, Never>?
+    @ObservationIgnored private var gitWatcher: FileSystemWatcher?
+    @ObservationIgnored private var gitWatcherPath: String?
+    @ObservationIgnored private var gitChangeTask: Task<Void, Never>?
     @ObservationIgnored private var fileWatcher: FileSystemWatcher?
     @ObservationIgnored private var fileChangeTask: Task<Void, Never>?
     @ObservationIgnored private var volumeObservers: [NSObjectProtocol] = []
@@ -256,6 +261,7 @@ final class BrowserModel: FileTreeControllerDelegate {
             metadata = nil
             git = .none
             gitTarget = nil
+            updateGitWatcher(for: .none)
             return
         }
         if resetContent {
@@ -275,14 +281,18 @@ final class BrowserModel: FileTreeControllerDelegate {
             guard !Task.isCancelled else { return }
             await self?.applyMetadata(metadata, generation: current)
         }
+        startGitLookup(for: target, generation: current, delay: Self.gitDelay)
+    }
+
+    private func startGitLookup(for target: URL, generation: Int, delay: Duration) {
+        gitTask?.cancel()
         let loadGit = loadGit
-        let gitDelay = Self.gitDelay
         gitTask = Task.detached(priority: .utility) { [weak self] in
-            try? await Task.sleep(for: gitDelay)
+            try? await Task.sleep(for: delay)
             guard !Task.isCancelled else { return }
             let state = await loadGit(target)
             guard !Task.isCancelled else { return }
-            await self?.applyGit(state, for: target, generation: current)
+            await self?.applyGit(state, for: target, generation: generation)
         }
     }
 
@@ -305,6 +315,34 @@ final class BrowserModel: FileTreeControllerDelegate {
         guard generation == self.generation else { return }
         if git != state { git = state }
         gitTarget = target
+        updateGitWatcher(for: state)
+    }
+
+    /// Watches the repository's Git directory (event-only, like every watcher) so that commits,
+    /// staging and checkouts made elsewhere refresh the inspector. Only entries being added, removed
+    /// or renamed count; reads, which only touch access times, never trigger a refresh.
+    private func updateGitWatcher(for state: GitState) {
+        var directory: URL?
+        if case .repository(let summary) = state { directory = summary.location.repository.gitDirectory }
+        guard directory?.pathKey != gitWatcherPath else { return }
+        gitWatcher?.cancel()
+        gitWatcher = nil
+        gitChangeTask?.cancel()
+        gitWatcherPath = directory?.pathKey
+        if let directory {
+            gitWatcher = FileSystemWatcher(url: directory, events: [.write, .delete, .rename, .link, .revoke]) { [weak self] in
+                self?.gitDidChange()
+            }
+        }
+    }
+
+    private func gitDidChange() {
+        gitChangeTask?.cancel()
+        gitChangeTask = Task { [weak self] in
+            try? await Task.sleep(for: Self.gitChangeDelay)
+            guard !Task.isCancelled, let self, let target = self.target else { return }
+            self.startGitLookup(for: target, generation: self.generation, delay: .zero)
+        }
     }
 
     private func fileDidChange() {

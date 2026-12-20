@@ -23,7 +23,9 @@ struct GitOutput: Sendable {
     var isTruncated: Bool
 
     var text: String { String(decoding: stdout, as: UTF8.self) }
-    var succeeded: Bool { exitStatus == 0 }
+    /// Git finished normally, or was stopped only because its output reached the command's limit
+    /// (stopping it makes the exit status non-zero, but the output read so far is valid).
+    var succeeded: Bool { exitStatus == 0 || isTruncated }
     /// The first line of stderr without Git's "fatal: " or "error: " prefix.
     var errorSummary: String {
         let line = stderr.split(separator: "\n").first.map(String.init) ?? ""
@@ -38,7 +40,9 @@ struct GitOutput: Sendable {
 /// to Git configuration (the user's, the system's or a repository's) or anywhere else.
 enum GitSafety {
     /// Read-only subcommands. Anything else is refused before a process starts.
-    static let allowedSubcommands: Set<String> = ["rev-parse"]
+    static let allowedSubcommands: Set<String> = ["rev-parse", "status", "config"]
+    /// `git config` may only read: these options, plus one pattern.
+    static let configReadOptions: Set<String> = ["--null", "--get-regexp"]
 
     /// Options that could write files, open editors or pagers, run helpers, or change config.
     /// Checked on every argument before the `--` separator, as a second line of defense behind the
@@ -103,6 +107,26 @@ enum GitSafety {
                 throw .disallowed(argument)
             }
         }
+        if subcommand == "config" {
+            let options = arguments.dropFirst().filter { $0.hasPrefix("-") }
+            let values = arguments.dropFirst().filter { !$0.hasPrefix("-") }
+            guard options.contains("--get-regexp"), options.allSatisfy(configReadOptions.contains), values.count == 1 else {
+                throw .disallowed(arguments.joined(separator: " "))
+            }
+        }
+    }
+
+    /// Per-command `-c` settings may only switch filter drivers off.
+    static func validate(overrides: [String]) throws(GitError) {
+        for override in overrides {
+            let parts = override.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+            guard parts.count == 2, parts[0].hasPrefix("filter."), !parts[0].contains("\n") else { throw .disallowed(override) }
+            let key = parts[0]
+            let value = parts[1]
+            let allowed = (key.hasSuffix(".clean") || key.hasSuffix(".smudge") || key.hasSuffix(".process")) && value.isEmpty
+                || key.hasSuffix(".required") && value == "false"
+            guard allowed else { throw .disallowed(override) }
+        }
     }
 }
 
@@ -117,14 +141,15 @@ struct GitRunner: Sendable {
             ?? GitSafety.environment(home: FileManager.default.homeDirectoryForCurrentUser.path(percentEncoded: false))
     }
 
-    func run(_ command: GitCommand, in directory: URL) async throws(GitError) -> GitOutput {
+    func run(_ command: GitCommand, in directory: URL, overrides: [String] = []) async throws(GitError) -> GitOutput {
         try GitSafety.validate(command.arguments)
+        try GitSafety.validate(overrides: overrides)
         let state = Performance.signposter.beginInterval("Git Command")
         defer { Performance.signposter.endInterval("Git Command", state) }
         do {
             let output = try await ProcessRunner.run(
                 executable: executable.url,
-                arguments: GitSafety.globalArguments + command.arguments,
+                arguments: GitSafety.globalArguments + overrides.flatMap { ["-c", $0] } + command.arguments,
                 directory: directory,
                 environment: environment,
                 outputLimit: command.outputLimit,
