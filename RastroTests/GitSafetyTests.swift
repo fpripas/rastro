@@ -21,6 +21,26 @@ struct GitSafetyTests {
         #expect(throws: GitError.self) { try GitSafety.validate(arguments) }
     }
 
+    @Test(arguments: [
+        ["config", "user.name", "x"], ["config", "--add", "a.b", "c"], ["config", "--unset", "a.b"],
+        ["config", "--global", "--get-regexp", "x"], ["config", "--file", "/tmp/x", "--get-regexp", "x"],
+        ["config", "--get-regexp", "a", "b"], ["config", "--null"], ["config", "--edit"], ["config", "--remove-section", "x"],
+    ])
+    func configMayOnlyRead(arguments: [String]) {
+        #expect(throws: GitError.self) { try GitSafety.validate(arguments) }
+    }
+
+    @Test func overridesMayOnlySwitchFiltersOff() throws {
+        try GitSafety.validate(overrides: ["filter.lfs.clean=", "filter.lfs.smudge=", "filter.x.y.process=", "filter.lfs.required=false"])
+        for override in ["filter.lfs.clean=/bin/evil", "core.fsmonitor=/bin/evil", "filter.lfs.required=true",
+                         "alias.x=!evil", "filter.lfs.clean", "core.hooksPath=/tmp"] {
+            #expect(throws: GitError.self, "\(override)") { try GitSafety.validate(overrides: [override]) }
+        }
+        try GitSafety.validate(GitConfigSnapshot.command.arguments)
+        try GitSafety.validate(GitStatusReport.command(relativePath: "-o weird --output name", isFolder: false).arguments)
+        try GitSafety.validate(GitStatusReport.command(relativePath: ".", isFolder: true).arguments)
+    }
+
     @Test func pathsAfterTheSeparatorAreNotOptions() throws {
         try GitSafety.validate(["rev-parse", "--show-toplevel", "--", "--output", "-o"])
         try GitSafety.validate(RepositoryResolver.command.arguments)

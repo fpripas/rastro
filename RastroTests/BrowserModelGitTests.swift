@@ -13,7 +13,7 @@ struct BrowserModelGitTests {
         let rootURL = URL(filePath: root, directoryHint: .isDirectory)
         let repository = GitRepository(rootURL: rootURL, gitDirectory: rootURL.appending(path: ".git"),
                                        commonDirectory: rootURL.appending(path: ".git"), superprojectURL: nil)
-        return .repository(GitSummary(location: GitLocation(repository: repository, relativePath: path)))
+        return .repository(GitSummary(location: GitLocation(repository: repository, relativePath: path, isFolder: false)))
     }
 
     private func makeModel(scope: Scope, loadGit: @escaping BrowserModel.GitLoading) -> BrowserModel {
@@ -78,6 +78,29 @@ struct BrowserModelGitTests {
         model.select(nil)
         #expect(model.git == .none)
         #expect(!model.canCopyGitRelativePath)
+    }
+
+    @Test func commitsMadeElsewhereRefreshTheStatus() async throws {
+        let fixture = try await GitFixture.make()
+        let dir = try TemporaryDirectory()
+        let repo = try fixture.makeRepository(at: dir.url.appending(path: "repo"), files: ["a.txt": "a\n"])
+        try fixture.write(["a.txt": "changed\n"], in: repo)
+        let inspector = fixture.inspector
+        let model = BrowserModel(defaults: defaults, homeURL: dir.url, initialScope: .folder(repo), discoversLocations: false,
+                                 loadGit: { await inspector.state(for: $0) })
+        func status() -> GitItemStatus? {
+            if case .repository(let summary) = model.git { return summary.status }
+            return nil
+        }
+        model.select(repo.appending(path: "a.txt"))
+        #expect(await waitUntil { status() == .file(.changed(staged: nil, unstaged: .modified)) })
+
+        // Only the Git directory changes; the selected file doesn't.
+        try fixture.commitAll(in: repo, message: "Change")
+        #expect(await waitUntil { status() == .file(.unmodified) })
+        if case .repository(let summary) = model.git {
+            #expect(summary.branch?.head == .branch("main"))
+        }
     }
 
     @Test func realRepositoryEndToEnd() async throws {

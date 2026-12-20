@@ -36,10 +36,26 @@ struct GitNonInvasiveTests {
         try fixture.run(["config", "core.fsmonitor", try Self.tripwire("repo-fsmonitor", markers: markers, scripts: scripts)], in: repo)
         try fixture.run(["config", "core.pager", try Self.tripwire("repo-pager", markers: markers, scripts: scripts)], in: repo)
         try fixture.run(["config", "credential.helper", try Self.tripwire("repo-credential", markers: markers, scripts: scripts)], in: repo)
+        // Filters on files whose content Git has to read (same size, different content).
+        try fixture.run(["config", "filter.evil.clean", try Self.tripwire("repo-filter-clean", markers: markers, scripts: scripts)], in: repo)
+        try fixture.run(["config", "filter.evil.process", try Self.tripwire("repo-filter-process", markers: markers, scripts: scripts)], in: repo)
+        try fixture.run(["config", "filter.evil.required", "true"], in: repo)
+        try dir.file("repo/.gitattributes", "*.swift filter=evil\n*.txt filter=userfilter\n")
+        try dir.file("repo/with space/ünïcödé.txt", "x\n") // same size as committed
+        // A partial clone whose promisor remote would run a program if Git ever tried to fetch.
+        let promisor = try fixture.makeRepository(at: dir.url.appending(path: "promisor"), files: ["p.txt": "p\n"])
+        try fixture.run(["config", "core.repositoryformatversion", "1"], in: repo)
+        try fixture.run(["config", "extensions.partialClone", "origin"], in: repo)
+        try fixture.run(["config", "remote.origin.url", promisor.path(percentEncoded: false)], in: repo)
+        try fixture.run(["config", "remote.origin.promisor", "true"], in: repo)
+        try fixture.run(["config", "remote.origin.uploadpack", try Self.tripwire("repo-uploadpack", markers: markers, scripts: scripts)], in: repo)
         try fixture.home.file(".gitconfig", """
         [core]
         \tfsmonitor = \(try Self.tripwire("user-fsmonitor", markers: markers, scripts: scripts))
         \thooksPath = \(scripts.url.path(percentEncoded: false))
+        [filter "userfilter"]
+        \tclean = \(try Self.tripwire("user-filter-clean", markers: markers, scripts: scripts))
+        \tsmudge = \(try Self.tripwire("user-filter-smudge", markers: markers, scripts: scripts))
         """)
         for hook in ["post-index-change", "post-checkout", "reference-transaction"] {
             _ = try Self.tripwire(hook, markers: markers, scripts: scripts)
