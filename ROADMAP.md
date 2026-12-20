@@ -1,6 +1,6 @@
 # Rastro — Roadmap
 
-M0 and M1 are implemented; nothing is released yet. Favor a trustworthy small release over breadth.
+M0 and M1 are implemented and M2 is in progress; nothing is released yet. Favor a trustworthy small release over breadth.
 
 ## M0 — Foundation (done)
 - Establish product spec, architecture, contributor instructions and licensing.
@@ -27,6 +27,8 @@ Done, with these items deliberately left for later: syntax highlighting and Cmd+
 - Copy Git-relative paths.
 - Verify non-invasive and offline behavior, malformed inputs, accessibility, responsiveness and cancellation.
 Exit: every MVP acceptance criterion in SPEC.md passes or the documented limitation is explicitly accepted.
+
+Progress: repository detection (including nested repositories, linked worktrees and submodules), root markers in the file list and Copy Git-relative Path are done.
 
 ## M3 — First public release
 - macOS packaging and compatibility validation, release notes, screenshots and install instructions.

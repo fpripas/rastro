@@ -12,6 +12,9 @@ struct RastroCommands: Commands {
             Button("Copy Absolute Path") { model.copyAbsolutePath() }
                 .keyboardShortcut("c", modifiers: [.command, .shift])
                 .disabled(!model.canCopyPath)
+            Button("Copy Git-Relative Path") { model.copyGitRelativePath() }
+                .keyboardShortcut("c", modifiers: [.command, .option])
+                .disabled(!model.canCopyGitRelativePath)
         }
 
         CommandGroup(after: .sidebar) {

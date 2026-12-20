@@ -4,7 +4,7 @@
 
 A fast, native, open-source macOS file explorer with rich previews and Git awareness. No workspaces. No clutter. Just your files.
 
-> **Status:** milestones M0 and M1 are implemented. Rastro builds from source as a fast, read-only explorer with previews. Git awareness (M2) is not built yet, and there is no packaged release.
+> **Status:** milestones M0 and M1 are implemented, and Git awareness (M2) is in progress: repository roots are marked in the file list, and the inspector shows the repository and copies Git-relative paths. Rastro builds from source; there is no packaged release.
 
 ## Navigate. Preview. Understand.
 
@@ -21,6 +21,7 @@ Rastro is designed for developers, founders, knowledge-base users and anyone exp
 - **Git-aware, not Git-dependent.** Ordinary directories work just as well.
 - **Local and private.** No accounts, telemetry, cloud dependency or automatic remote fetches.
 - **Read-only by default.** Not an IDE, editor or full Git client.
+- **Changes nothing on your Mac.** Rastro never writes Git configuration (yours, the system's or a repository's), system settings or other apps' preferences, and never installs or offers to install tools. Its only writes are its own preferences, in its own app storage, and the clipboard when you copy a path.
 
 ## Build and run
 Requirements: macOS 14 or later and a recent Xcode. The project uses Xcode 16 folder-synchronized groups; it is developed and tested with Xcode 27.3 on macOS 27.3. There are no third-party dependencies.
@@ -41,6 +42,11 @@ xcodebuild -project Rastro.xcodeproj -scheme Rastro -derivedDataPath build/Deriv
 
 UI tests take over the keyboard and screen for about a minute.
 
+## Git
+Git details are optional. Rastro uses an installed Git 2.31 or later: the one from Xcode or the Command Line Tools, or Homebrew's. It never runs `/usr/bin/git`, which offers to install Apple's developer tools when they are missing. Without Git, browsing and previews work as usual.
+
+Rastro only reads repositories. It runs a short list of read-only Git commands with optional locks, hooks, fsmonitor and repository-configured helpers turned off and network access blocked, so browsing never changes a repository or Git's configuration.
+
 ## Keyboard
 Arrow and Return shortcuts apply while the file list has focus.
 
@@ -56,6 +62,7 @@ Arrow and Return shortcuts apply while the file list has focus.
 | Cmd+Shift+. | Show or hide hidden files |
 | Cmd+1 / 2 / 3 | Focus navigation / preview / inspector |
 | Cmd+Shift+C | Copy absolute path |
+| Cmd+Option+C | Copy Git-relative path |
 
 ## Project documents
 - [Product specification](SPEC.md)

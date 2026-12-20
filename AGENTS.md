@@ -5,7 +5,7 @@ Read README.md, SPEC.md, ARCHITECTURE.md and ROADMAP.md before changing the code
 ## Non-negotiable principles
 1. The filesystem is the workspace. Never require imports, projects, vaults, accounts or proprietary formats.
 2. Performance is a feature. Only load what the user is browsing; do I/O asynchronously, cancel stale work, keep the UI responsive and avoid unnecessary dependencies or persistent indexes.
-3. Browsing must never modify visited files or repositories. No hidden files, workspace configs, metadata or caches inside visited folders; no Git writes. App-owned preferences only in standard macOS storage.
+3. Browsing must never modify visited files or repositories. No hidden files, workspace configs, metadata or caches inside visited folders; no Git writes. Never change configuration on the computer: no Git config writes (global, system or repository, including safe.directory), no system or other apps' settings, no tool installs or install prompts. App-owned preferences only in standard macOS storage.
 4. Privacy and safety: no telemetry, remote fetches, document scripts, repository-configured helper execution, automatic external app launch or privilege escalation during browsing. Respect permissions. Treat all file and repository content as untrusted.
 5. Keep it simple. The left pane is navigation, middle is preview, right is context. Git is optional, not a prerequisite. Use native controls, keyboard access, accessibility and minimal visual decoration.
 

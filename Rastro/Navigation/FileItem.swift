@@ -17,6 +17,8 @@ struct FileItem: Hashable, Sendable, Identifiable {
     let contentType: UTType?
     let fileSize: Int?
     let modificationDate: Date?
+    /// A folder that is the root of a Git working tree (it holds `.git`). Set by `DirectoryReader`.
+    var isGitRepository = false
 
     var id: String { url.pathKey }
 
@@ -98,6 +100,7 @@ struct FileItem: Hashable, Sendable, Identifiable {
             && isSymbolicLink == other.isSymbolicLink && isBrokenSymbolicLink == other.isBrokenSymbolicLink
             && isHidden == other.isHidden && contentType == other.contentType
             && fileSize == other.fileSize && modificationDate == other.modificationDate
+            && isGitRepository == other.isGitRepository
     }
 }
 

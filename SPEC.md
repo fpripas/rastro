@@ -51,7 +51,7 @@ One window, three resizable areas; the preview receives most of the width. Initi
 Verify conflicts with standard macOS controls; contextual arrow shortcuts apply only while navigation is focused.
 
 ## Privacy and non-invasive promise
-No account, telemetry, workspace import, in-folder metadata, hidden app files, proprietary formats, remote fetches, auto-downloads, or writes to repositories during browsing. Store optional window preferences only in standard app-owned macOS storage; use memory-bounded transient caches. Respect macOS access controls. Never silently request elevated privileges. Explicit copy actions write only to the clipboard. System services and external applications may have their own behavior; Rastro must not request their file mutations during preview.
+No account, telemetry, workspace import, in-folder metadata, hidden app files, proprietary formats, remote fetches, auto-downloads, or writes to repositories during browsing. Rastro never changes configuration on the computer: no writes to Git configuration (global, system or repository, including safe.directory), system settings, other applications' preferences or shell profiles, and no installing or prompting to install tools such as Apple's developer tools. Store optional window preferences only in standard app-owned macOS storage; use memory-bounded transient caches. Respect macOS access controls. Never silently request elevated privileges. Explicit copy actions write only to the clipboard. System services and external applications may have their own behavior; Rastro must not request their file mutations during preview.
 
 ## MVP acceptance
 - Browse normal and Git folders with mouse and keyboard, including hidden toggle, up/back/forward, volumes and permissions.
