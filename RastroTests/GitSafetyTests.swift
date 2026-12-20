@@ -30,6 +30,27 @@ struct GitSafetyTests {
         #expect(throws: GitError.self) { try GitSafety.validate(arguments) }
     }
 
+    @Test func outputCutAtItsLimitStillCounts() async throws {
+        let fixture = try await GitFixture.make()
+        let dir = try TemporaryDirectory()
+        let files = Dictionary(uniqueKeysWithValues: (0..<400).map { ("untracked-\($0)-\(String(repeating: "x", count: 40)).txt", "x\n") })
+        let repo = try fixture.makeRepository(at: dir.url.appending(path: "repo"), files: ["a.txt": "a\n"])
+        try fixture.write(files, in: repo)
+        var command = GitStatusReport.command(relativePath: ".", isFolder: true)
+        command.outputLimit = 4096
+        let output = try await fixture.runner.run(command, in: repo)
+        #expect(output.isTruncated)
+        #expect(output.succeeded)
+        let status = GitStatusReport.parse(output.stdout, isTruncated: true).status(for: ".", isFolder: true)
+        guard case .folder(let summary) = status else {
+            Issue.record("Expected a folder summary")
+            return
+        }
+        #expect(summary.isTruncated)
+        #expect(summary.untracked > 0 && summary.untracked < 400)
+        #expect(summary.title.hasSuffix("+ untracked"))
+    }
+
     @Test func overridesMayOnlySwitchFiltersOff() throws {
         try GitSafety.validate(overrides: ["filter.lfs.clean=", "filter.lfs.smudge=", "filter.x.y.process=", "filter.lfs.required=false"])
         for override in ["filter.lfs.clean=/bin/evil", "core.fsmonitor=/bin/evil", "filter.lfs.required=true",

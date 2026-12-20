@@ -23,7 +23,9 @@ struct GitOutput: Sendable {
     var isTruncated: Bool
 
     var text: String { String(decoding: stdout, as: UTF8.self) }
-    var succeeded: Bool { exitStatus == 0 }
+    /// Git finished normally, or was stopped only because its output reached the command's limit
+    /// (stopping it makes the exit status non-zero, but the output read so far is valid).
+    var succeeded: Bool { exitStatus == 0 || isTruncated }
     /// The first line of stderr without Git's "fatal: " or "error: " prefix.
     var errorSummary: String {
         let line = stderr.split(separator: "\n").first.map(String.init) ?? ""
