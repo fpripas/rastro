@@ -80,6 +80,81 @@ struct BrowserModelGitTests {
         #expect(!model.canCopyGitRelativePath)
     }
 
+    nonisolated private static func trackedSummary(path: String, status: GitFileState) -> GitState {
+        guard case .repository(var summary) = summary(root: "/repo", path: path) else { return .none }
+        summary.branch = GitBranch(head: .branch("main"), commit: String(repeating: "f", count: 40))
+        summary.status = .file(status)
+        summary.filterOverrides = []
+        return .repository(summary)
+    }
+
+    nonisolated private static func commits(_ count: Int, path: String) -> [GitCommit] {
+        (0..<count).map {
+            GitCommit(hash: String(repeating: "\($0 % 10)", count: 40), shortHash: "c\($0)", author: "A", date: .now,
+                      subject: "Commit \($0)", path: path, previousPath: nil, change: .modified)
+        }
+    }
+
+    @Test func historyAndRevisionsFollowTheSelection() async throws {
+        let requests = Locked<[GitHistoryRequest]>([])
+        let revisions = Locked<[GitRevisionRequest]>([])
+        let model = BrowserModel(
+            defaults: defaults, homeURL: URL(filePath: "/Users/someone"), initialScope: .folder(URL(filePath: "/repo")), discoversLocations: false,
+            loadPreview: { .unavailable(UnavailablePreview(url: $0, name: $0.lastPathComponent, kind: nil, size: nil, reason: .unsupportedType)) },
+            loadMetadata: { FileMetadata(url: $0, name: $0.lastPathComponent, kind: "Document", size: nil, created: nil, modified: nil,
+                                         isDirectory: false, isSymbolicLink: false, linkDestination: nil, exists: true) },
+            loadGit: { url in
+                switch url.lastPathComponent {
+                case "new.txt": Self.trackedSummary(path: "new.txt", status: .untracked)
+                case "edited.txt": Self.trackedSummary(path: "edited.txt", status: .changed(staged: nil, unstaged: .modified))
+                default: Self.trackedSummary(path: url.lastPathComponent, status: .unmodified)
+                }
+            },
+            loadHistory: { request in
+                requests.withLock { $0.append(request) }
+                let all = Self.commits(120, path: request.location.relativePath)
+                return .success(GitHistoryPage(commits: Array(all.prefix(request.limit)), hasMore: request.limit < all.count, followsRenames: true))
+            },
+            loadRevision: { request in
+                revisions.withLock { $0.append(request) }
+                return .diff(DiffPreview(text: "+\(request.commit?.subject ?? "local")", isTruncated: false))
+            }
+        )
+
+        model.select(URL(filePath: "/repo/clean.txt"))
+        #expect(await waitUntil { model.fileHistory?.page?.commits.count == GitHistory.pageSize })
+        #expect(!model.canShowLocalChanges)
+        model.loadMoreHistory()
+        #expect(await waitUntil { model.fileHistory?.page?.commits.count == 2 * GitHistory.pageSize })
+        #expect(requests.withLock { $0.map(\.limit) } == [50, 100])
+
+        let commit = try #require(model.fileHistory?.page?.commits[3])
+        model.showRevision(commit)
+        #expect(model.isShowingRevision)
+        #expect(await waitUntil { if case .diff? = model.revision?.content { true } else { false } })
+        #expect(model.revision?.request.kind == .changes)
+        model.setRevisionKind(.file)
+        #expect(await waitUntil { revisions.withLock { $0.last?.kind } == .file })
+        model.showWorkingCopy()
+        #expect(!model.isShowingRevision)
+
+        // A new selection closes the revision and drops the old history.
+        model.showRevision(commit)
+        model.select(URL(filePath: "/repo/new.txt"))
+        #expect(!model.isShowingRevision)
+        #expect(await waitUntil { model.gitTarget?.lastPathComponent == "new.txt" })
+        #expect(model.fileHistory == nil, "untracked files have no history")
+
+        model.select(URL(filePath: "/repo/edited.txt"))
+        #expect(await waitUntil { model.canShowLocalChanges })
+        model.showLocalChanges()
+        #expect(model.revision?.request.isLocalChanges == true)
+        #expect(await waitUntil { revisions.withLock { $0.last?.commit == nil } })
+        let next = try #require(model.fileHistory?.page?.commits.first)
+        model.showRevision(next)
+        #expect(await waitUntil { revisions.withLock { $0.last?.kind } == .file }, "the File/Changes choice is kept")
+    }
+
     @Test func commitsMadeElsewhereRefreshTheStatus() async throws {
         let fixture = try await GitFixture.make()
         let dir = try TemporaryDirectory()
@@ -87,7 +162,9 @@ struct BrowserModelGitTests {
         try fixture.write(["a.txt": "changed\n"], in: repo)
         let inspector = fixture.inspector
         let model = BrowserModel(defaults: defaults, homeURL: dir.url, initialScope: .folder(repo), discoversLocations: false,
-                                 loadGit: { await inspector.state(for: $0) })
+                                 loadGit: { await inspector.state(for: $0) },
+                                 loadHistory: { await inspector.history($0) },
+                                 loadRevision: { await inspector.revision($0) })
         func status() -> GitItemStatus? {
             if case .repository(let summary) = model.git { return summary.status }
             return nil
@@ -109,7 +186,9 @@ struct BrowserModelGitTests {
         let repo = try fixture.makeRepository(at: dir.url.appending(path: "repo"), files: ["docs/read me.md": "# Hi\n"])
         let inspector = fixture.inspector
         let model = BrowserModel(defaults: defaults, homeURL: dir.url, initialScope: .folder(repo), discoversLocations: false,
-                                 loadGit: { await inspector.state(for: $0) })
+                                 loadGit: { await inspector.state(for: $0) },
+                                 loadHistory: { await inspector.history($0) },
+                                 loadRevision: { await inspector.revision($0) })
         model.select(repo.appending(path: "docs/read me.md"))
         #expect(await waitUntil { model.canCopyGitRelativePath })
         model.copyGitRelativePath(to: pasteboard)

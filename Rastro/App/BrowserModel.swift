@@ -18,6 +18,22 @@ struct HistoryEntry {
     var expanded: [URL] = []
 }
 
+/// Commits for the file the Git section describes. `key` changes with the file and with HEAD.
+struct FileHistory {
+    let key: String
+    let request: GitHistoryRequest
+    var page: GitHistoryPage?
+    var isLoading = true
+    var error: String?
+}
+
+/// A committed version, a commit's changes or the local changes, shown instead of the working copy.
+struct RevisionState {
+    let request: GitRevisionRequest
+    /// nil while loading.
+    var content: GitRevisionContent?
+}
+
 enum PreviewState {
     /// Nothing to show (Locations with no selection).
     case empty
@@ -34,6 +50,8 @@ final class BrowserModel: FileTreeControllerDelegate {
     typealias PreviewLoading = @Sendable (URL) -> PreviewContent
     typealias MetadataLoading = @Sendable (URL) -> FileMetadata
     typealias GitLoading = @Sendable (URL) async -> GitState
+    typealias HistoryLoading = @Sendable (GitHistoryRequest) async -> Result<GitHistoryPage, GitFailure>
+    typealias RevisionLoading = @Sendable (GitRevisionRequest) async -> GitRevisionContent
 
     static let showHiddenFilesKey = "showHiddenFiles"
     static let fileChangeDelay: Duration = .milliseconds(200)
@@ -52,6 +70,12 @@ final class BrowserModel: FileTreeControllerDelegate {
     /// so the inspector doesn't flicker; actions use `currentGitLocation`, which never lags.
     private(set) var git: GitState = .none
     private(set) var gitTarget: URL?
+    /// History of the file in `git`; nil when it has none (folders, untracked files, no commits).
+    private(set) var fileHistory: FileHistory?
+    /// Set while the middle panel shows a revision instead of the working copy.
+    private(set) var revision: RevisionState?
+    /// Whether a commit opens as the file it committed or as its changes; kept between commits.
+    private(set) var revisionKind: GitRevisionRequest.Kind = .changes
     private(set) var locations: [Location] = []
     var markdownMode: MarkdownMode = .rendered
     var isInspectorPresented = true
@@ -78,6 +102,10 @@ final class BrowserModel: FileTreeControllerDelegate {
     @ObservationIgnored private let loadPreview: PreviewLoading
     @ObservationIgnored private let loadMetadata: MetadataLoading
     @ObservationIgnored private let loadGit: GitLoading
+    @ObservationIgnored private let loadHistory: HistoryLoading
+    @ObservationIgnored private let loadRevision: RevisionLoading
+    @ObservationIgnored private var historyTask: Task<Void, Never>?
+    @ObservationIgnored private var revisionTask: Task<Void, Never>?
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var previewTask: Task<Void, Never>?
     @ObservationIgnored private var metadataTask: Task<Void, Never>?
@@ -97,13 +125,17 @@ final class BrowserModel: FileTreeControllerDelegate {
         discoversLocations: Bool = true,
         loadPreview: @escaping PreviewLoading = { PreviewLoader.load($0) },
         loadMetadata: @escaping MetadataLoading = { FileMetadata.load($0) },
-        loadGit: @escaping GitLoading = { await GitInspector.shared.state(for: $0) }
+        loadGit: @escaping GitLoading = { await GitInspector.shared.state(for: $0) },
+        loadHistory: @escaping HistoryLoading = { await GitInspector.shared.history($0) },
+        loadRevision: @escaping RevisionLoading = { await GitInspector.shared.revision($0) }
     ) {
         self.defaults = defaults
         self.homeURL = homeURL
         self.loadPreview = loadPreview
         self.loadMetadata = loadMetadata
         self.loadGit = loadGit
+        self.loadHistory = loadHistory
+        self.loadRevision = loadRevision
         self.showHiddenFiles = defaults.bool(forKey: Self.showHiddenFilesKey)
         self.scope = initialScope
         history.visit(HistoryEntry(scope: initialScope))
@@ -226,6 +258,104 @@ final class BrowserModel: FileTreeControllerDelegate {
 
     var canCopyGitRelativePath: Bool { currentGitLocation != nil }
 
+    /// The Git summary of the current target, once Git has described it.
+    var currentGitSummary: GitSummary? {
+        guard let target, gitTarget?.pathKey == target.pathKey, case .repository(let summary) = git else { return nil }
+        return summary
+    }
+
+    var canShowLocalChanges: Bool { currentGitSummary?.hasLocalChanges == true }
+    var isShowingRevision: Bool { revision != nil }
+
+    // MARK: History and revisions
+
+    func loadMoreHistory() {
+        guard var history = fileHistory, let page = history.page, page.hasMore, !history.isLoading else { return }
+        let request = GitHistoryRequest(location: history.request.location, limit: page.commits.count + GitHistory.pageSize,
+                                        followRenames: history.request.followRenames)
+        history.isLoading = true
+        fileHistory = history
+        startHistoryLoad(request, key: history.key)
+    }
+
+    /// Opens a commit from the file's history in the middle panel.
+    func showRevision(_ commit: GitCommit) {
+        guard let target, let summary = currentGitSummary else { return }
+        openRevision(GitRevisionRequest(target: target, location: summary.location, commit: commit, kind: revisionKind,
+                                        filterOverrides: summary.filterOverrides))
+    }
+
+    /// Shows the working copy's changes since the last commit.
+    func showLocalChanges() {
+        guard let target, let summary = currentGitSummary, summary.hasLocalChanges else { return }
+        openRevision(GitRevisionRequest(target: target, location: summary.location, commit: nil, kind: .changes,
+                                        filterOverrides: summary.filterOverrides))
+    }
+
+    func setRevisionKind(_ kind: GitRevisionRequest.Kind) {
+        revisionKind = kind
+        guard var request = revision?.request, request.commit != nil, request.kind != kind else { return }
+        request.kind = kind
+        openRevision(request)
+    }
+
+    func showWorkingCopy() {
+        revisionTask?.cancel()
+        revision = nil
+    }
+
+    private func openRevision(_ request: GitRevisionRequest, keepingContent: Bool = false) {
+        revisionTask?.cancel()
+        let content = keepingContent ? revision?.content : nil
+        revision = RevisionState(request: request, content: content)
+        let loadRevision = loadRevision
+        let current = generation
+        revisionTask = Task.detached(priority: .userInitiated) { [weak self] in
+            let content = await loadRevision(request)
+            guard !Task.isCancelled else { return }
+            await self?.applyRevision(content, for: request, generation: current)
+        }
+    }
+
+    private func applyRevision(_ content: GitRevisionContent, for request: GitRevisionRequest, generation: Int) {
+        guard generation == self.generation, revision?.request == request else { return }
+        revision = RevisionState(request: request, content: content)
+    }
+
+    /// Loads the first page of history when the described file or its HEAD changed.
+    private func updateHistory(for state: GitState, target: URL) {
+        guard case .repository(let summary) = state, summary.hasHistory else {
+            historyTask?.cancel()
+            fileHistory = nil
+            return
+        }
+        let key = "\(target.pathKey)\n\(summary.location.relativePath)\n\(summary.branch?.commit ?? "")"
+        guard fileHistory?.key != key else { return }
+        let request = GitHistoryRequest(location: summary.location, limit: GitHistory.pageSize, followRenames: !summary.isPartialClone)
+        fileHistory = FileHistory(key: key, request: request)
+        startHistoryLoad(request, key: key)
+    }
+
+    private func startHistoryLoad(_ request: GitHistoryRequest, key: String) {
+        historyTask?.cancel()
+        let loadHistory = loadHistory
+        historyTask = Task.detached(priority: .utility) { [weak self] in
+            let result = await loadHistory(request)
+            guard !Task.isCancelled else { return }
+            await self?.applyHistory(result, request: request, key: key)
+        }
+    }
+
+    private func applyHistory(_ result: Result<GitHistoryPage, GitFailure>, request: GitHistoryRequest, key: String) {
+        guard fileHistory?.key == key else { return }
+        switch result {
+        case .success(let page):
+            fileHistory = FileHistory(key: key, request: request, page: page, isLoading: false)
+        case .failure(let failure):
+            fileHistory = FileHistory(key: key, request: request, page: fileHistory?.page, isLoading: false, error: failure.message)
+        }
+    }
+
     /// Writes the path relative to the working tree root (slash-separated, not quoted) to the pasteboard.
     func copyGitRelativePath(to pasteboard: NSPasteboard = .general) {
         guard let location = currentGitLocation else { return }
@@ -254,6 +384,8 @@ final class BrowserModel: FileTreeControllerDelegate {
         if resetContent {
             fileWatcher?.cancel()
             fileWatcher = nil
+            revisionTask?.cancel()
+            revision = nil
         }
 
         guard let target else {
@@ -261,6 +393,8 @@ final class BrowserModel: FileTreeControllerDelegate {
             metadata = nil
             git = .none
             gitTarget = nil
+            historyTask?.cancel()
+            fileHistory = nil
             updateGitWatcher(for: .none)
             return
         }
@@ -316,6 +450,14 @@ final class BrowserModel: FileTreeControllerDelegate {
         if git != state { git = state }
         gitTarget = target
         updateGitWatcher(for: state)
+        updateHistory(for: state, target: target)
+        if let request = revision?.request, request.isLocalChanges {
+            if case .repository(let summary) = state, summary.hasLocalChanges {
+                openRevision(request, keepingContent: true)
+            } else {
+                showWorkingCopy() // committed or reverted elsewhere: nothing left to compare
+            }
+        }
     }
 
     /// Watches the repository's Git directory (event-only, like every watcher) so that commits,
