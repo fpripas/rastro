@@ -139,7 +139,8 @@ enum PreviewLoader {
             lineStarts: TextDecoder.lineStarts(of: decoded.text),
             displayedBytes: data.count,
             totalBytes: totalSize,
-            structure: structure
+            structure: structure,
+            syntax: isMarkdown ? [] : syntaxTokens(decoded.text, url: url)
         )
         guard isMarkdown else { return .text(text) }
         let renderable = !isTruncated && data.count <= limits.markdownRenderBytes
@@ -148,6 +149,13 @@ enum PreviewLoader {
     }
 
     static let jsonExtensions: Set<String> = ["json", "geojson", "webmanifest", "har"]
+
+    /// Colors for source code, by the file's name, extension or `#!` line.
+    static func syntaxTokens(_ text: String, url: URL) -> [SyntaxToken] {
+        let firstLine = text.prefix(256).prefix { $0 != "\n" && $0 != "\r" }
+        guard let language = SyntaxLanguage.detect(url: url, firstLine: firstLine) else { return [] }
+        return SyntaxHighlighter.tokens(in: text, language: language)
+    }
 
     /// Whether a file named like `url` has an outline or table view.
     static func isStructured(_ url: URL) -> Bool {

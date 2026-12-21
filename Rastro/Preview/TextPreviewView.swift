@@ -78,6 +78,11 @@ struct TextPreviewView: NSViewRepresentable {
         textView.string = preview.text
         textView.font = Self.font(zoom: zoom)
         textView.textColor = .textColor
+        if !preview.syntax.isEmpty, let storage = textView.textStorage {
+            storage.beginEditing()
+            SyntaxTheme.applyColors(preview.syntax, to: storage)
+            storage.endEditing()
+        }
         ruler?.zoom = zoom
         ruler?.lineStarts = preview.lineStarts
 

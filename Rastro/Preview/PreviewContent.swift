@@ -10,6 +10,8 @@ struct TextPreview: Sendable, Identifiable {
     let totalBytes: Int64
     /// JSON or CSV parsed for the structured view; nil for other text, or a file cut short.
     var structure: TextStructure?
+    /// Syntax colors for source code; empty when the language isn't known.
+    var syntax: [SyntaxToken] = []
 
     var isTruncated: Bool { Int64(displayedBytes) < totalBytes }
     var lineCount: Int { lineStarts.count }

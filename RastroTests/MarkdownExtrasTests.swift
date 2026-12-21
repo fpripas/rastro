@@ -342,3 +342,19 @@ struct WebRendererTests {
         #expect(result == .failure(.tooLong))
     }
 }
+
+@MainActor
+struct SyntaxColorTests {
+    @Test func codeBlocksAndSourceFilesAreColored() throws {
+        let rendering = MarkdownRenderer.render(
+            MarkdownDocument.parse("```swift\nlet answer = 42 // note\n```\n", baseURL: URL(filePath: "/tmp/m.md")), zoom: 1)
+        let string = rendering.text.string as NSString
+        let keyword = string.range(of: "let")
+        let color = rendering.text.attribute(.foregroundColor, at: keyword.location, effectiveRange: nil) as? NSColor
+        #expect(color == SyntaxTheme.color(for: .keyword))
+
+        let tokens = PreviewLoader.syntaxTokens("#!/usr/bin/env python3\nimport os\n", url: URL(filePath: "/tmp/tool"))
+        #expect(tokens.contains { $0.kind == .keyword })
+        #expect(PreviewLoader.syntaxTokens("import os\n", url: URL(filePath: "/tmp/notes.txt")).isEmpty)
+    }
+}

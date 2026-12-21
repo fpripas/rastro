@@ -376,7 +376,8 @@ struct MarkdownRenderer {
         paragraph.textBlocks = context.blocks + [block]
         paragraph.lineSpacing = 2 * style.zoom
         paragraph.lineBreakMode = .byWordWrapping
-        let content = MarkdownCodeColors.attributed(code, language: language, font: style.code)
+        let fence = language.flatMap { SyntaxLanguage(fence: $0) }
+        let content = NSMutableAttributedString(attributedString: SyntaxTheme.attributedString(code, language: fence, font: style.code))
         content.append(NSAttributedString(string: "\n", attributes: [.font: style.code]))
         content.addAttribute(.paragraphStyle, value: paragraph, range: NSRange(location: 0, length: content.length))
         text.append(content)
@@ -607,13 +608,5 @@ struct MarkdownRenderer {
         }
         fonts[key] = font
         return font
-    }
-}
-
-/// Code block text. Syntax colors are applied here when a language is known.
-@MainActor
-enum MarkdownCodeColors {
-    static func attributed(_ code: String, language: String?, font: NSFont) -> NSMutableAttributedString {
-        NSMutableAttributedString(string: code, attributes: [.font: font, .foregroundColor: NSColor.labelColor])
     }
 }
