@@ -149,6 +149,7 @@ struct BrowserModelGitTests {
         model.showLocalChanges()
         #expect(model.revision?.request.isLocalChanges == true)
         #expect(await waitUntil { revisions.withLock { $0.last?.commit == nil } })
+        #expect(await waitUntil { model.fileHistory?.page?.commits.first?.path == "edited.txt" })
         let next = try #require(model.fileHistory?.page?.commits.first)
         model.showRevision(next)
         #expect(await waitUntil { revisions.withLock { $0.last?.kind } == .file }, "the File/Changes choice is kept")
