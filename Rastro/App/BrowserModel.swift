@@ -71,6 +71,7 @@ enum PreviewState {
 final class BrowserModel: FileTreeControllerDelegate {
     typealias PreviewLoading = @Sendable (URL) -> PreviewContent
     typealias MetadataLoading = @Sendable (URL) -> FileMetadata
+    typealias ApplicationsLoading = @Sendable (URL) -> OpenWithApplications
     typealias GitLoading = @Sendable (URL) async -> GitState
     typealias HistoryLoading = @Sendable (GitHistoryRequest) async -> Result<GitHistoryPage, GitFailure>
     typealias RevisionLoading = @Sendable (GitRevisionRequest) async -> GitRevisionContent
@@ -146,6 +147,7 @@ final class BrowserModel: FileTreeControllerDelegate {
     @ObservationIgnored private let remembersFolder: Bool
     @ObservationIgnored private let loadPreview: PreviewLoading
     @ObservationIgnored private let loadMetadata: MetadataLoading
+    @ObservationIgnored private let loadApplications: ApplicationsLoading
     @ObservationIgnored private let loadGit: GitLoading
     @ObservationIgnored private let loadHistory: HistoryLoading
     @ObservationIgnored private let loadRevision: RevisionLoading
@@ -172,6 +174,7 @@ final class BrowserModel: FileTreeControllerDelegate {
         discoversLocations: Bool = true,
         loadPreview: @escaping PreviewLoading = { PreviewLoader.load($0) },
         loadMetadata: @escaping MetadataLoading = { FileMetadata.load($0) },
+        loadApplications: @escaping ApplicationsLoading = { OpenWithApplications.load(for: $0) },
         loadGit: @escaping GitLoading = { await GitInspector.shared.state(for: $0) },
         loadHistory: @escaping HistoryLoading = { await GitInspector.shared.history($0) },
         loadRevision: @escaping RevisionLoading = { await GitInspector.shared.revision($0) }
@@ -181,6 +184,7 @@ final class BrowserModel: FileTreeControllerDelegate {
         self.homeURL = homeURL
         self.loadPreview = loadPreview
         self.loadMetadata = loadMetadata
+        self.loadApplications = loadApplications
         self.loadGit = loadGit
         self.loadHistory = loadHistory
         self.loadRevision = loadRevision
@@ -405,6 +409,21 @@ final class BrowserModel: FileTreeControllerDelegate {
 
     var canCopyPath: Bool { target != nil }
 
+    /// Apps that can open the current item, for Open With; loaded with its metadata.
+    private(set) var openWithApplications: OpenWithApplications = .none
+
+    var canRevealInFinder: Bool { metadata?.exists == true }
+
+    func revealInFinder() {
+        guard canRevealInFinder, let target else { return }
+        FileActions.reveal(target)
+    }
+
+    func open(with app: URL) {
+        guard let target else { return }
+        FileActions.open(target, with: app)
+    }
+
     /// Where the current target sits in a repository, once Git has described it.
     var currentGitLocation: GitLocation? {
         guard let target, gitTarget?.pathKey == target.pathKey, case .repository(let summary) = git else { return nil }
@@ -616,6 +635,7 @@ final class BrowserModel: FileTreeControllerDelegate {
         guard let target else {
             preview = .empty
             metadata = nil
+            openWithApplications = .none
             git = .none
             gitTarget = nil
             historyTask?.cancel()
@@ -626,6 +646,7 @@ final class BrowserModel: FileTreeControllerDelegate {
         if resetContent {
             preview = .loading(target)
             metadata = nil
+            openWithApplications = .none
         }
 
         let loadPreview = loadPreview
@@ -635,10 +656,15 @@ final class BrowserModel: FileTreeControllerDelegate {
             await self?.applyPreview(content, generation: current)
         }
         let loadMetadata = loadMetadata
+        let loadApplications = loadApplications
         metadataTask = Task.detached(priority: .utility) { [weak self] in
             let metadata = loadMetadata(target)
             guard !Task.isCancelled else { return }
             await self?.applyMetadata(metadata, generation: current)
+            guard metadata.exists else { return }
+            let applications = loadApplications(target)
+            guard !Task.isCancelled else { return }
+            await self?.applyApplications(applications, generation: current)
         }
         startGitLookup(for: target, generation: current, delay: Self.gitDelay)
     }
@@ -668,6 +694,11 @@ final class BrowserModel: FileTreeControllerDelegate {
     private func applyMetadata(_ metadata: FileMetadata, generation: Int) {
         guard generation == self.generation else { return }
         self.metadata = metadata
+    }
+
+    private func applyApplications(_ applications: OpenWithApplications, generation: Int) {
+        guard generation == self.generation, applications != openWithApplications else { return }
+        openWithApplications = applications
     }
 
     private func applyGit(_ state: GitState, for target: URL, generation: Int) {

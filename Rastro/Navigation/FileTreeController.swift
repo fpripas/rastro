@@ -13,7 +13,7 @@ protocol FileTreeControllerDelegate: AnyObject {
 /// Owns the navigation outline: lazy, asynchronous folder loading, live updates for visible
 /// folders, the hidden-file filter, and restoring expansion/selection across navigation.
 @MainActor
-final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate {
+final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate, NSMenuDelegate {
     weak var delegate: FileTreeControllerDelegate?
 
     let outlineView = FileOutlineView()
@@ -62,6 +62,9 @@ final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineView
         outlineView.onParent = { [weak self] in self.map { $0.delegate?.fileTreeDidRequestParent($0) } }
         outlineView.onBack = { [weak self] in self.map { $0.delegate?.fileTreeDidRequestBack($0) } }
         outlineView.onForward = { [weak self] in self.map { $0.delegate?.fileTreeDidRequestForward($0) } }
+        let contextMenu = NSMenu()
+        contextMenu.delegate = self
+        outlineView.menu = contextMenu
 
         scrollView.documentView = outlineView
         scrollView.hasVerticalScroller = true
@@ -516,5 +519,57 @@ private extension FileNode.Kind {
         case .root, .location, .entry: true
         case .message: false
         }
+    }
+}
+
+// MARK: Context menu
+
+extension FileTreeController {
+    /// The item a right-click is about: the clicked row, which need not be the selection.
+    private var clickedURL: URL? {
+        guard let node = outlineView.item(atRow: outlineView.clickedRow) as? FileNode, !node.isMessage else { return nil }
+        return node.item.url
+    }
+
+    /// Built when the menu opens, so Launch Services is asked only for the item clicked.
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        guard let url = clickedURL else { return }
+        let reveal = NSMenuItem(title: String(localized: "Reveal in Finder"), action: #selector(revealClicked(_:)), keyEquivalent: "")
+        reveal.target = self
+        reveal.representedObject = url
+        menu.addItem(reveal)
+
+        let openWith = NSMenuItem(title: String(localized: "Open With"), action: nil, keyEquivalent: "")
+        let submenu = NSMenu()
+        for item in FileActions.openWithItems(for: url, applications: OpenWithApplications.load(for: url)) {
+            submenu.addItem(item)
+        }
+        openWith.submenu = submenu
+        openWith.isEnabled = !submenu.items.isEmpty
+        menu.addItem(openWith)
+
+        menu.addItem(.separator())
+        let copy = NSMenuItem(title: String(localized: "Copy Absolute Path"), action: #selector(copyPathClicked(_:)), keyEquivalent: "")
+        copy.target = self
+        copy.representedObject = url
+        menu.addItem(copy)
+    }
+
+    /// The menu has no shortcuts; this keeps key presses from building it.
+    func menuHasKeyEquivalent(_ menu: NSMenu, for event: NSEvent, target: AutoreleasingUnsafeMutablePointer<AnyObject?>,
+                              action: UnsafeMutablePointer<Selector?>) -> Bool {
+        false
+    }
+
+    @objc private func revealClicked(_ sender: NSMenuItem) {
+        guard let url = sender.representedObject as? URL else { return }
+        FileActions.reveal(url)
+    }
+
+    @objc private func copyPathClicked(_ sender: NSMenuItem) {
+        guard let url = sender.representedObject as? URL else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(PathFormatting.absolutePath(of: url), forType: .string)
     }
 }

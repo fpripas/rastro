@@ -26,6 +26,16 @@ struct InspectorPane: View {
                         if let destination = metadata.linkDestination {
                             PathRow(title: "Link To", path: destination)
                         }
+                        if metadata.exists {
+                            HStack {
+                                Button("Reveal in Finder") { model.revealInFinder() }
+                                    .help("Show this item in a Finder window (⌥⌘R)")
+                                OpenWithMenu(model: model)
+                                    .fixedSize()
+                                    .help("Open this item in another app")
+                            }
+                            .controlSize(.small)
+                        }
                     }
                     GitSection(model: model)
                 }
