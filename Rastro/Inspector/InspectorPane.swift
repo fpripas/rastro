@@ -27,12 +27,10 @@ struct InspectorPane: View {
                             PathRow(title: "Link To", path: destination)
                         }
                         if metadata.exists {
-                            HStack {
-                                Button("Reveal in Finder") { model.revealInFinder() }
-                                    .help("Show this item in a Finder window (⌥⌘R)")
-                                OpenWithMenu(model: model)
-                                    .fixedSize()
-                                    .help("Open this item in another app")
+                            // Side by side when the inspector is wide enough, stacked otherwise.
+                            ViewThatFits(in: .horizontal) {
+                                HStack { fileActions }
+                                VStack(alignment: .leading) { fileActions }
                             }
                             .controlSize(.small)
                         }
@@ -49,6 +47,17 @@ struct InspectorPane: View {
         .focusable()
         .focusEffectDisabled()
         .focused(focusedPane, equals: .inspector)
+    }
+}
+
+extension InspectorPane {
+    @ViewBuilder var fileActions: some View {
+        Button("Reveal in Finder") { model.revealInFinder() }
+            .fixedSize()
+            .help("Show this item in a Finder window (⌥⌘R)")
+        OpenWithMenu(model: model)
+            .fixedSize()
+            .help("Open this item in another app")
     }
 }
 

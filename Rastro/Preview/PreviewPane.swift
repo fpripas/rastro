@@ -168,33 +168,24 @@ struct DocumentTrailBar: View {
         if !items.isEmpty {
             let names = Self.names(for: items)
             HStack(spacing: 6) {
-                Image(systemName: "link")
-                    .foregroundStyle(.secondary)
-                    .accessibilityHidden(true)
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 4) {
-                        ForEach(Array(items.enumerated()), id: \.offset) { index, url in
-                            if index > 0 {
-                                Image(systemName: "chevron.right")
-                                    .font(.caption2.weight(.semibold))
-                                    .foregroundStyle(.tertiary)
-                                    .accessibilityHidden(true)
-                            }
-                            if index == items.count - 1 {
-                                Text(names[index])
-                                    .fontWeight(.semibold)
-                                    .help(PathFormatting.absolutePath(of: url))
-                                    .accessibilityAddTraits(.isSelected)
-                            } else {
-                                Button(names[index]) { model.goToTrailItem(index) }
-                                    .buttonStyle(.link)
-                                    .help(String(localized: "Go back to \(PathFormatting.absolutePath(of: url))"))
-                            }
-                        }
-                    }
-                    .lineLimit(1)
+                Button { model.goBack() } label: {
+                    Label("Back", systemImage: "chevron.backward")
+                        .labelStyle(.iconOnly)
+                        .frame(width: 16, height: 16)
+                        .contentShape(Rectangle())
                 }
-                .defaultScrollAnchor(.trailing)
+                .buttonStyle(.borderless)
+                .help(String(localized: "Back to \(names[max(items.count - 2, 0)])"))
+                .accessibilityLabel(Text("Back to \(names[max(items.count - 2, 0)])"))
+                // Left-aligned while it fits; scrollable, showing the end, once it doesn't.
+                ViewThatFits(in: .horizontal) {
+                    crumbs(items, names: names)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        crumbs(items, names: names)
+                    }
+                    .defaultScrollAnchor(.trailing)
+                }
+                Spacer(minLength: 0)
             }
             .font(.callout)
             .padding(.horizontal, 12)
@@ -203,6 +194,31 @@ struct DocumentTrailBar: View {
             .accessibilityLabel(Text("Document trail"))
             Divider()
         }
+    }
+
+    private func crumbs(_ items: [URL], names: [String]) -> some View {
+        HStack(spacing: 4) {
+            ForEach(Array(items.enumerated()), id: \.offset) { index, url in
+                if index > 0 {
+                    Image(systemName: "chevron.right")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                        .accessibilityHidden(true)
+                }
+                if index == items.count - 1 {
+                    Text(names[index])
+                        .fontWeight(.semibold)
+                        .help(PathFormatting.absolutePath(of: url))
+                        .accessibilityAddTraits(.isSelected)
+                } else {
+                    Button(names[index]) { model.goToTrailItem(index) }
+                        .buttonStyle(.link)
+                        .help(String(localized: "Go back to \(PathFormatting.absolutePath(of: url))"))
+                }
+            }
+        }
+        .lineLimit(1)
+        .fixedSize()
     }
 
     /// File names, with the folder added where two documents share a name.
@@ -252,11 +268,10 @@ private struct TruncationLabel: View {
     let note: String?
 
     var body: some View {
-        let lines = text.lineCount.formatted()
         let truncated = text.isTruncated
             ? String(localized: "Showing first \(ByteCountFormatter.string(fromByteCount: Int64(text.displayedBytes), countStyle: .file)) of \(ByteCountFormatter.string(fromByteCount: text.totalBytes, countStyle: .file))")
             : nil
-        Text([note, text.encodingName, String(localized: "\(lines) lines"), truncated].compactMap { $0 }.joined(separator: " · "))
+        Text([note, text.encodingName, String(AttributedString(localized: "^[\(text.lineCount) line](inflect: true)").characters), truncated].compactMap { $0 }.joined(separator: " · "))
             .font(.callout)
             .foregroundStyle(.secondary)
             .lineLimit(1)
