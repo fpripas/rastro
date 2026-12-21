@@ -35,6 +35,7 @@ xcodebuild -project Rastro.xcodeproj -scheme Rastro -derivedDataPath build/Deriv
 ```
 
 - Unit tests run in CI on every pull request. UI tests take over the keyboard and screen for about a minute, so CI does not run them. Run them locally when you change UI behavior.
+- The preview UI test attaches PNGs of its fixture window when the test runner has screen capture permission. If capture is unavailable, the test records why and still runs every assertion.
 - Tests must use temporary fixtures that they create and remove. Never point tests at your own files or repositories.
 - Add or update tests for any behavior you change.
 
