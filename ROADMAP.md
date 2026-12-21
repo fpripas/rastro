@@ -1,6 +1,6 @@
 # Rastro — Roadmap
 
-M0, M1 and M2 are implemented. The free v0.1.0 release is available on GitHub.
+M0, M1 and M2 are implemented. The free v0.1.0 release is available on GitHub. M4 (v0.2) is in progress.
 
 ## M0 — Foundation (done)
 - Establish product spec, architecture, contributor instructions and licensing.
@@ -18,7 +18,7 @@ Done: Xcode project with app, unit and UI test targets; macOS 14+; selection, sc
 - Ordinary file metadata and copy absolute path.
 Exit: usable fast read-only explorer even without Git.
 
-Done, with these items deliberately left for later: syntax highlighting and Cmd+P quick navigation (listed under Later), Reveal in Finder and Open With (inspector actions not required by M1), and Git (M2). See ARCHITECTURE.md for implementation notes and limits.
+Done, with these items deliberately left for later: syntax highlighting and Reveal in Finder and Open With (now part of M4), Cmd+P quick navigation (listed under Later), and Git (M2). See ARCHITECTURE.md for implementation notes and limits.
 
 ## M2 — Git context (v0.1 MVP, done)
 - Detect repository roots, nested repositories, worktrees and detached HEAD.
@@ -47,10 +47,31 @@ Accepted limitations:
 ## M3 — First public release
 - Published the free, signed and notarized macOS ZIP and checksum. [GitHub release v0.1.0](https://github.com/fpripas/rastro/releases/tag/v0.1.0)
 - Review performance on documented hardware and collect voluntary issue reports (no telemetry).
-- Homebrew cask and optional rastro CLI launcher.
+
+## M4 — Reading and navigation (v0.2, in progress)
+Fixes from the v0.1 code review:
+- A link to a heading in the same Markdown file (`#install`) re-rooted the file list at the file's folder, added a Back step and reset the preview. It now scrolls to the heading.
+- An image over the 200-megapixel decoding limit was reported as over the 100 MB file-size limit.
+- Large files were briefly held twice in memory while being read (up to about 400 MB for a 200 MB PDF).
+- Measure the Git processes each selection starts in a repository, and cache the repository lookup if the gain is worth it.
+
+Markdown:
+- Use the full width of the middle panel; tables fit the width and wrap between words.
+- Pointing-hand cursor on links; a small arrow after web and mail links.
+- Local images from Markdown and HTML `<img>` syntax, including SVG. Remote images stay blocked.
+- Heading anchors; a breadcrumb trail for links between local files, with back, no repeated crumbs, and a message when a target is missing.
+- Mermaid diagrams and math, drawn by bundled mermaid and KaTeX in a hidden, offline web view.
+
+Previews and actions:
+- Syntax highlighting for source files and Markdown code blocks.
+- Structured JSON (outline) and CSV/TSV (table) views with a Source toggle.
+- Reveal in Finder and Open With, as explicit actions.
+- Locations and Home buttons at the top of the navigation pane.
+
+Exit: each item works with the mouse, the keyboard and VoiceOver; unit tests cover the parsers, the link policy and the trail; the non-invasive tests still pass; SPEC, ARCHITECTURE and README describe the result; third-party code is listed with its licenses.
 
 ## Later, if justified by user demand
-- Better syntax highlighting, Mermaid, math, structured JSON and CSV, richer preview types.
+- Richer preview types, and more languages for syntax highlighting.
 - Scope-limited fuzzy find, richer local diffs/blame, optional pinning of locations.
 - Consider more formats and performance refinements without requiring an index or workspace metadata.
 

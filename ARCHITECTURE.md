@@ -1,9 +1,9 @@
 # Rastro — Architecture
 
-Status: M0, M1 and M2 are implemented as described under Implementation notes.
+Status: M0, M1 and M2 are implemented as described under Implementation notes. M4 is planned under Plan (M4).
 
 ## Platform
-Native Swift, SwiftUI for window composition and AppKit where necessary for performant outline views, keyboard handling, PDF/images and native integrations. The minimum is macOS 14; the app has no third-party dependencies. Use an Xcode project with unit and UI test targets; avoid Electron and heavyweight dependencies. Prefer Apple frameworks and small maintained MIT-compatible dependencies.
+Native Swift, SwiftUI for window composition and AppKit where necessary for performant outline views, keyboard handling, PDF/images and native integrations. The minimum is macOS 14. The only third-party code is two vendored JavaScript libraries, mermaid and KaTeX (MIT), used only to draw diagrams and math (see Preview safety and THIRD_PARTY_NOTICES.md). Use an Xcode project with unit and UI test targets; avoid Electron and heavyweight dependencies. Prefer Apple frameworks and small maintained MIT-compatible dependencies.
 
 ## Components
 - App/UI: three-pane composition, focused selection, toolbar, menus, accessibility and command routing.
@@ -34,7 +34,7 @@ Safety requirements:
 - Validate these safeguards using adversarial repositories with hook/helper configuration, partial clones and filesystem snapshots. The CLI is a proposed implementation path, not proof of safety; consider a vetted read-only library if the command strategy cannot meet the promise.
 
 ## Preview safety
-Markdown is parsed with Foundation's `AttributedString(markdown:)` and drawn with native SwiftUI views (see Implementation notes); there is no web view. No arbitrary HTML/JS execution, external assets, navigation or remote fonts. Resolve local images relative to the document; respect permissions and resource limits. Never execute source, open active content in an external app automatically or invoke repository tools. Use native image/PDF rendering where feasible and system Quick Look for suitable formats only after testing non-invasive behavior. For unsupported or oversized input, show metadata and explicit fallback. Limit decoding pixels, document size, process memory/output and history page size; tune using benchmarks rather than hard-code unjustified limits.
+Markdown is parsed with Foundation's `AttributedString(markdown:)` and drawn natively. A document's HTML is never interpreted (an `<img>` tag is read only for a local image path and size) and a document's scripts never run. The one web view is a hidden renderer for Mermaid diagrams and math: it runs only Rastro's bundled mermaid and KaTeX, receives the diagram or formula text as data, cannot reach the network or navigate, and hands back images (see Plan (M4)). No external assets, navigation or remote fonts. Resolve local images relative to the document; respect permissions and resource limits. Never execute source, open active content in an external app automatically or invoke repository tools. Use native image/PDF rendering where feasible and system Quick Look for suitable formats only after testing non-invasive behavior. For unsupported or oversized input, show metadata and explicit fallback. Limit decoding pixels, document size, process memory/output and history page size; tune using benchmarks rather than hard-code unjustified limits.
 
 ## Testing
 Use temporary fixtures and no user's data. Unit tests for sorting, path handling, relative paths, cancellation, parsers and Git state. Integration tests for root/status/history, changes while selected, permissions and special files; assert contents, index and config unchanged, no new visited-directory entries, no unintended helper/network execution. UI tests for keyboard navigation, focus, panel resizing and no stale previews.
@@ -107,6 +107,23 @@ Markdown links act only on click: http, https and mailto open in the default app
 - Paths are passed as single arguments after `--` and parsed from NUL-separated output, so names with newlines, tabs, quotes, leading dashes or emoji round-trip exactly.
 
 **Instrumentation.** Git adds `Git Lookup` (one inspector update), `Git History`, `Git Revision` and `Git Command` (one process) signpost intervals. `PerformanceTests` baselines on the same Apple M6: parsing 5,000 commits of history takes 0.020 s and reading a 2 MB diff into rows 0.056 s, off the main thread.
+
+## Plan (M4)
+Each part is replaced by implementation notes when it lands.
+
+**Markdown view.** One read-only TextKit 1 `NSTextView` per document replaces the SwiftUI block views, fed an `NSAttributedString` built from the parsed blocks. A single text view gives wrapping at any width (no fixed maximum), `NSTextTable` tables whose automatic column widths wrap cell text, `NSTextList` lists, `NSTextBlock` code blocks and quotes, the system pointing-hand cursor on links, continuous selection and Find. Images, math, diagrams, task checkboxes and rules are text attachments whose cells size themselves to the line width. Headings get GitHub-style anchors and a VoiceOver Headings rotor. An HTML `<img>` tag is read for `src`, `alt`, `width` and `height` only; any other HTML stays literal text. Local images, SVG included, decode through `SafeFileReader` and `NSImage`, which draws SVG without scripts or network requests.
+
+**Links and the trail.** `LinkPolicy` decides by URL: an `#anchor` in the same document scrolls to its heading; http, https and mailto open in the default app (the link gets an arrow attachment and a tooltip with the URL); a local file goes to `BrowserModel.followLink`, which checks the target off the main thread. The model keeps a `DocumentTrail`, an ordered list of file URLs starting with the document the trail began from. While the trail has more than one item, `target` is its last item, so the preview, metadata, Git details and file watching follow it while the file list keeps its selection. Following a link to a URL already in the trail truncates back to it. `goBack()` pops the trail before it uses folder history. Selecting in the file list, navigating, or returning to the first crumb ends the trail. A missing target sets a one-line message under the header.
+
+**Hidden web renderer.** `WebRenderer` owns one `WKWebView` per app, created on first use, never in a window, with a non-persistent data store. It loads `Renderer.bundle/renderer.html` with read access to that bundle only. The page's Content-Security-Policy is `default-src 'none'`, plus `'self'` for scripts, styles and fonts, so nothing can be fetched; the navigation delegate refuses every other navigation. Diagram and math text is passed as `callAsyncJavaScript` arguments, never spliced into code. Mermaid runs with `securityLevel: 'strict'`; KaTeX with `trust: false` and `maxSize`/`maxExpand` limits. Once fonts have loaded, each result is captured with `pdf(configuration:)`, which keeps it as vectors on a transparent background, and is shown as an attachment image. Results are cached in memory by text, kind and appearance (light or dark). A render that fails or takes longer than 5 seconds shows the source and the error. Math is extracted before Markdown parsing (`$…$`, `$$…$$`, ` ```math `), skipping code spans and code blocks, so Markdown emphasis rules never alter it.
+
+**Syntax highlighting.** A small Swift tokenizer per language family (comments, strings, numbers, keywords, types, markup tags and attributes) runs in the preview task, capped by size, and the text view applies colors in one batch. Colors adapt to light and dark appearance. The language comes from the file name, the extension, a `#!` line or a code block's fence.
+
+**JSON and CSV.** An order-preserving JSON parser with depth and node limits feeds an `NSOutlineView`; an RFC 4180 CSV/TSV parser (quoted fields, embedded newlines, delimiter from the extension or a sniff of the first lines) feeds an `NSTableView`. Both run in the preview task under the text size limit.
+
+**Reveal in Finder and Open With.** `NSWorkspace.activateFileViewerSelecting` and `NSWorkspace.open(_:withApplicationAt:configuration:)`, only from a button or menu item. The Open With list is built when its menu opens.
+
+**Navigation bar.** A SwiftUI bar above the outline with Locations and Home buttons bound to the model's scope.
 
 ## Distribution
 Publish free universal macOS builds on GitHub Releases using the `Rastro` scheme and the `Release` configuration. Sign the app with Developer ID, notarize and staple it, and publish the ZIP with its SHA-256 checksum and release notes. See [GitHub Releases](https://github.com/fpripas/rastro/releases).
