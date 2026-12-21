@@ -12,7 +12,7 @@ Rastro is designed for developers, founders, knowledge-base users and anyone exp
 
 | Navigate | Preview | Understand |
 | --- | --- | --- |
-| Start from macOS Locations and browse the filesystem with mouse or keyboard. Git roots are visually distinct. | Read formatted Markdown, source, images, PDFs and other supported files on selection. | Inspect repository context, per-file Git history and local diffs; copy absolute or Git-relative paths. |
+| Browse from your last open folder or macOS Locations with mouse or keyboard. Git roots are visually distinct. | Read formatted Markdown, source, images, PDFs and other supported files on selection. | Inspect repository context, per-file Git history and local diffs; copy absolute or Git-relative paths. |
 
 ## Philosophy
 - **Filesystem first.** No project setup, imports or workspaces.
@@ -56,8 +56,11 @@ In VoiceOver, choose **Changed lines** in the rotor to move through additions an
 ## Keyboard
 Arrow and Return shortcuts apply while the file list has focus.
 
+**File → New Window** opens another browser with its own selection and history. Rastro opens new windows at the last folder you navigated to when it can restore it, and opens Locations otherwise. Choose **View → Collapse All Folders** to fold the left pane's tree within the current folder.
+
 | Shortcut | Action |
 | --- | --- |
+| Cmd+N | New window |
 | Up / Down | Previous / next row |
 | Right / Left | Expand / collapse, or select parent |
 | Return | Enter folder / focus file preview |

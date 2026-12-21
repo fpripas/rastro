@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 /// The three areas of the window, for focus commands.
@@ -122,6 +123,7 @@ final class BrowserModel: FileTreeControllerDelegate {
 
     @ObservationIgnored private var history = NavigationHistory<HistoryEntry>()
     @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private let remembersFolder: Bool
     @ObservationIgnored private let loadPreview: PreviewLoading
     @ObservationIgnored private let loadMetadata: MetadataLoading
     @ObservationIgnored private let loadGit: GitLoading
@@ -138,13 +140,14 @@ final class BrowserModel: FileTreeControllerDelegate {
     @ObservationIgnored private var gitChangeTask: Task<Void, Never>?
     @ObservationIgnored private var fileWatcher: FileSystemWatcher?
     @ObservationIgnored private var fileChangeTask: Task<Void, Never>?
-    @ObservationIgnored private var volumeObservers: [NSObjectProtocol] = []
+    @ObservationIgnored private var volumeObserver: AnyCancellable?
     @ObservationIgnored private var focusCounter = 0
 
     init(
         defaults: UserDefaults = .standard,
         homeURL: URL = FileManager.default.homeDirectoryForCurrentUser,
         initialScope: Scope = .locations,
+        remembersFolder: Bool = true,
         discoversLocations: Bool = true,
         loadPreview: @escaping PreviewLoading = { PreviewLoader.load($0) },
         loadMetadata: @escaping MetadataLoading = { FileMetadata.load($0) },
@@ -153,6 +156,7 @@ final class BrowserModel: FileTreeControllerDelegate {
         loadRevision: @escaping RevisionLoading = { await GitInspector.shared.revision($0) }
     ) {
         self.defaults = defaults
+        self.remembersFolder = remembersFolder
         self.homeURL = homeURL
         self.loadPreview = loadPreview
         self.loadMetadata = loadMetadata
@@ -171,6 +175,16 @@ final class BrowserModel: FileTreeControllerDelegate {
             refreshLocations()
             observeVolumes()
         }
+    }
+
+    deinit {
+        previewTask?.cancel()
+        metadataTask?.cancel()
+        gitTask?.cancel()
+        historyTask?.cancel()
+        revisionTask?.cancel()
+        fileChangeTask?.cancel()
+        gitChangeTask?.cancel()
     }
 
     // MARK: Titles
@@ -602,11 +616,10 @@ final class BrowserModel: FileTreeControllerDelegate {
 
     private func observeVolumes() {
         let center = NSWorkspace.shared.notificationCenter
-        for name in [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification, NSWorkspace.didRenameVolumeNotification] {
-            volumeObservers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.refreshLocations() }
-            })
-        }
+        let names = [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification, NSWorkspace.didRenameVolumeNotification]
+        volumeObserver = Publishers.MergeMany(names.map { center.publisher(for: $0) })
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.refreshLocations() }
     }
 
     // MARK: History
@@ -617,6 +630,9 @@ final class BrowserModel: FileTreeControllerDelegate {
 
     private func apply(_ entry: HistoryEntry) {
         scope = entry.scope
+        if remembersFolder, let folder = scope.folderURL?.pathKey, defaults.string(forKey: StartupOptions.lastFolderPathKey) != folder {
+            defaults.set(folder, forKey: StartupOptions.lastFolderPathKey)
+        }
         selection = entry.selection
         canGoBack = history.canGoBack
         canGoForward = history.canGoForward
