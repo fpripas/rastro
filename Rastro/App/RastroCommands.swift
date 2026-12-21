@@ -95,10 +95,12 @@ struct RastroCommands: Commands {
 /// The current item's Open With choices: its default app first, then the others.
 struct OpenWithMenu: View {
     let model: BrowserModel?
+    /// Shows an icon in place of the title; the title stays for VoiceOver.
+    var showsIcon = false
 
     var body: some View {
         let applications = model?.openWithApplications ?? .none
-        Menu("Open With") {
+        Menu {
             if let app = applications.defaultApp {
                 Button {
                     model?.open(with: app)
@@ -113,6 +115,13 @@ struct OpenWithMenu: View {
                 } label: {
                     Label { Text(FileActions.name(of: app)) } icon: { Image(nsImage: FileActions.icon(of: app)) }
                 }
+            }
+        } label: {
+            if showsIcon {
+                Label("Open With", systemImage: "arrow.up.forward.app")
+                    .labelStyle(.iconOnly)
+            } else {
+                Text("Open With")
             }
         }
         .disabled(applications.isEmpty)

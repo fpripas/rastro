@@ -27,12 +27,7 @@ struct InspectorPane: View {
                             PathRow(title: "Link To", path: destination)
                         }
                         if metadata.exists {
-                            // Side by side when the inspector is wide enough, stacked otherwise.
-                            ViewThatFits(in: .horizontal) {
-                                HStack { fileActions }
-                                VStack(alignment: .leading) { fileActions }
-                            }
-                            .controlSize(.small)
+                            fileActions
                         }
                     }
                     GitSection(model: model)
@@ -51,13 +46,23 @@ struct InspectorPane: View {
 }
 
 extension InspectorPane {
-    @ViewBuilder var fileActions: some View {
-        Button("Reveal in Finder") { model.revealInFinder() }
-            .fixedSize()
-            .help("Show this item in a Finder window (⌥⌘R)")
-        OpenWithMenu(model: model)
-            .fixedSize()
-            .help("Open this item in another app")
+    /// Icons, so both fit on one line however narrow the inspector is.
+    var fileActions: some View {
+        HStack(spacing: 10) {
+            Button { model.revealInFinder() } label: {
+                Label("Reveal in Finder", systemImage: "folder")
+                    .labelStyle(.iconOnly)
+            }
+            .help("Reveal in Finder (⌥⌘R)")
+            OpenWithMenu(model: model, showsIcon: true)
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .help("Open With")
+            Spacer(minLength: 0)
+        }
+        .buttonStyle(.borderless)
+        .controlSize(.large)
+        .padding(.vertical, 2)
     }
 }
 
