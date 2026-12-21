@@ -1,6 +1,6 @@
 # Rastro — Roadmap
 
-M0, M1 and M2 are implemented. The free v0.1.0 release is available on GitHub. M4 (v0.2) is in progress.
+M0, M1 and M2 are implemented. The free v0.1.0 release is available on GitHub. M4 (v0.2) is implemented and not yet released.
 
 ## M0 — Foundation (done)
 - Establish product spec, architecture, contributor instructions and licensing.
@@ -48,12 +48,12 @@ Accepted limitations:
 - Published the free, signed and notarized macOS ZIP and checksum. [GitHub release v0.1.0](https://github.com/fpripas/rastro/releases/tag/v0.1.0)
 - Review performance on documented hardware and collect voluntary issue reports (no telemetry).
 
-## M4 — Reading and navigation (v0.2, in progress)
+## M4 — Reading and navigation (v0.2, implemented)
 Fixes from the v0.1 code review:
 - A link to a heading in the same Markdown file (`#install`) re-rooted the file list at the file's folder, added a Back step and reset the preview. It now scrolls to the heading.
 - An image over the 200-megapixel decoding limit was reported as over the 100 MB file-size limit.
 - Large files were briefly held twice in memory while being read (up to about 400 MB for a 200 MB PDF).
-- Measure the Git processes each selection starts in a repository, and cache the repository lookup if the gain is worth it.
+- Measured the Git processes each selection starts in a repository. Caching the repository lookup would save about 6 ms of roughly 30 ms and could go stale, so it isn't cached (numbers in ARCHITECTURE.md).
 
 Markdown:
 - Use the full width of the middle panel; tables fit the width and wrap between words.
@@ -69,6 +69,8 @@ Previews and actions:
 - Locations and Home buttons at the top of the navigation pane.
 
 Exit: each item works with the mouse, the keyboard and VoiceOver; unit tests cover the parsers, the link policy and the trail; the non-invasive tests still pass; SPEC, ARCHITECTURE and README describe the result; third-party code is listed with its licenses.
+
+Done: everything above. Unit tests cover math extraction, HTML, anchors, rendering, table widths, the link policy, the trail and the model's link handling, the hidden renderer, the highlighter, JSON and CSV parsing and views, and Open With; the non-invasive tests pass. KaTeX and Mermaid are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Before release: check each item in the app with the keyboard and VoiceOver, and run the UI tests.
 
 ## Later, if justified by user demand
 - Richer preview types, and more languages for syntax highlighting.

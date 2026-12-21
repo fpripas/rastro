@@ -18,7 +18,7 @@ Use the issue forms on GitHub. For bugs, include your macOS version, your Rastro
 Feature requests should explain the problem first, then the proposed solution. Requests that would add editing, Git writes, background indexing, accounts, telemetry, cloud sync or other items listed as out of scope will be closed unless the maintainer has agreed to revisit them.
 
 ## Development setup
-Requirements: macOS 14 or later and a recent Xcode. There are no third-party dependencies.
+Requirements: macOS 14 or later and a recent Xcode. Nothing to install: the only third-party code, KaTeX and Mermaid for math and diagrams, is in the repository (see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)).
 
 ```bash
 git clone https://github.com/fpripas/rastro.git
