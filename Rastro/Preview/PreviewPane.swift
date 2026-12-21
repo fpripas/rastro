@@ -213,6 +213,7 @@ struct DocumentTrailBar: View {
                 } else {
                     Button(names[index]) { model.goToTrailItem(index) }
                         .buttonStyle(.link)
+                        .linkCursor()
                         .help(String(localized: "Go back to \(PathFormatting.absolutePath(of: url))"))
                 }
             }
@@ -229,6 +230,37 @@ struct DocumentTrailBar: View {
             return url.deletingLastPathComponent().lastPathComponent + "/" + url.lastPathComponent
         }
     }
+}
+
+/// The pointing hand over a control that reads as a link.
+private struct LinkCursor: ViewModifier {
+    @State private var isPushed = false
+
+    func body(content: Content) -> some View {
+        if #available(macOS 15, *) {
+            content.pointerStyle(.link)
+        } else {
+            content
+                .onHover { isInside in
+                    if isInside, !isPushed {
+                        NSCursor.pointingHand.push()
+                        isPushed = true
+                    } else if !isInside, isPushed {
+                        NSCursor.pop()
+                        isPushed = false
+                    }
+                }
+                // A crumb clicked becomes the current one, which isn't a link.
+                .onDisappear {
+                    if isPushed { NSCursor.pop() }
+                    isPushed = false
+                }
+        }
+    }
+}
+
+extension View {
+    func linkCursor() -> some View { modifier(LinkCursor()) }
 }
 
 /// A one-line problem with the last link followed, such as a missing file.
