@@ -49,6 +49,8 @@ struct UnavailablePreview: Sendable, Identifiable {
         case notDownloaded
         case binary
         case tooLarge(limit: Int64)
+        /// The image's dimensions exceed what Rastro decodes, whatever its file size.
+        case tooManyPixels(limit: Int)
         case unsupportedType
         case undecodable
         case specialFile(String)
@@ -70,6 +72,7 @@ struct UnavailablePreview: Sendable, Identifiable {
         case .notDownloaded: String(localized: "Not Downloaded")
         case .binary: String(localized: "Binary File")
         case .tooLarge: String(localized: "File Too Large to Preview")
+        case .tooManyPixels: String(localized: "Image Too Large to Preview")
         case .unsupportedType: String(localized: "No Preview Available")
         case .undecodable: String(localized: "Can’t Decode File")
         case .specialFile: String(localized: "Special File")
@@ -90,6 +93,8 @@ struct UnavailablePreview: Sendable, Identifiable {
             String(localized: "This file contains binary data that can’t be shown as text.")
         case .tooLarge(let limit):
             String(localized: "Previews are limited to \(ByteCountFormatter.string(fromByteCount: limit, countStyle: .file)) for this type of file.")
+        case .tooManyPixels(let limit):
+            String(localized: "Images are previewed up to \((Double(limit) / 1_000_000).formatted(.number.precision(.fractionLength(0...1)))) megapixels.")
         case .unsupportedType:
             String(localized: "Rastro can’t preview this type of file.")
         case .undecodable:
@@ -113,7 +118,7 @@ struct UnavailablePreview: Sendable, Identifiable {
         case .permissionDenied: "lock"
         case .notDownloaded: "icloud.and.arrow.down"
         case .binary, .unsupportedType, .undecodable: "doc"
-        case .tooLarge: "doc.badge.ellipsis"
+        case .tooLarge, .tooManyPixels: "doc.badge.ellipsis"
         case .specialFile: "gearshape"
         case .brokenLink: "link"
         case .readError: "exclamationmark.triangle"

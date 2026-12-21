@@ -51,12 +51,13 @@ enum SafeFileReader {
 
             let total = Int64(info.st_size)
             let target = Int(min(Int64(max(limit, 0)), total))
-            var buffer = [UInt8](repeating: 0, count: target)
+            // Read straight into the result, so a large file is held in memory once, not twice.
+            var data = Data(count: target)
             var offset = 0
             while offset < target {
                 if Task.isCancelled { throw .cancelled }
                 let wanted = min(chunkSize, target - offset)
-                let count = buffer.withUnsafeMutableBytes { raw in
+                let count = data.withUnsafeMutableBytes { raw in
                     Darwin.read(fd, raw.baseAddress! + offset, wanted)
                 }
                 if count < 0 {
@@ -66,8 +67,8 @@ enum SafeFileReader {
                 if count == 0 { break } // The file shrank while reading.
                 offset += count
             }
-            buffer.removeSubrange(offset...)
-            return FileReadResult(data: Data(buffer), totalSize: max(total, Int64(offset)))
+            if offset < data.count { data.count = offset }
+            return FileReadResult(data: data, totalSize: max(total, Int64(offset)))
         }
     }
 

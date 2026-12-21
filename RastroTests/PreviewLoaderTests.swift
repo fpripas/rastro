@@ -102,4 +102,15 @@ struct PreviewLoaderTests {
         limits.imageBytes = 10
         #expect(reason(load("image.png", limits: limits)) == .tooLarge(limit: 10))
     }
+
+    @Test func imagesOverThePixelLimitSaySo() throws {
+        var limits = PreviewLoader.Limits.standard
+        limits.imageSourcePixels = 1
+        let content = load("image.png", limits: limits)
+        #expect(reason(content) == .tooManyPixels(limit: 1))
+        if case .unavailable(let value) = content {
+            #expect(value.message.contains("megapixels"))
+            #expect(!value.message.contains("MB"))
+        }
+    }
 }

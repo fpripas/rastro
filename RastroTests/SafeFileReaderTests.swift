@@ -12,6 +12,19 @@ struct SafeFileReaderTests {
         #expect(!result.isTruncated)
     }
 
+    @Test func readsAcrossChunkBoundaries() throws {
+        let dir = try TemporaryDirectory()
+        let bytes = (0..<(SafeFileReader.chunkSize * 2 + 123)).map { UInt8(truncatingIfNeeded: $0 &* 31) }
+        let url = dir.url.appending(path: "chunks.bin")
+        try Data(bytes).write(to: url)
+        let whole = try SafeFileReader.read(url, limit: bytes.count + 10)
+        #expect(whole.data == Data(bytes))
+        #expect(!whole.isTruncated)
+        let part = try SafeFileReader.read(url, limit: SafeFileReader.chunkSize + 7)
+        #expect(part.data == Data(bytes.prefix(SafeFileReader.chunkSize + 7)))
+        #expect(part.isTruncated)
+    }
+
     @Test func limitTruncatesAndReportsTotalSize() throws {
         let dir = try TemporaryDirectory()
         let url = try dir.file("big.txt", String(repeating: "x", count: 1000))

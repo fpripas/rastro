@@ -94,7 +94,7 @@ enum PreviewLoader {
                     let image = try ImageDecoder.decode(result.data, maxPixelSize: limits.imageDisplayPixels, maxSourcePixels: limits.imageSourcePixels)
                     return .image(ImagePreview(url: url, image: image, fileSize: result.totalSize))
                 } catch .tooManyPixels {
-                    return unavailable(.tooLarge(limit: limits.imageBytes), kind: kind, size: size)
+                    return unavailable(.tooManyPixels(limit: limits.imageSourcePixels), kind: kind, size: size)
                 } catch {
                     return unavailable(.undecodable, kind: kind, size: size)
                 }
@@ -175,7 +175,7 @@ enum PreviewLoader {
                 let image = try ImageDecoder.decode(data, maxPixelSize: limits.imageDisplayPixels, maxSourcePixels: limits.imageSourcePixels)
                 return .image(ImagePreview(url: url, image: image, fileSize: totalSize))
             } catch .tooManyPixels {
-                return unavailable(.tooLarge(limit: limits.imageBytes))
+                return unavailable(.tooManyPixels(limit: limits.imageSourcePixels))
             } catch {
                 return unavailable(.undecodable)
             }
