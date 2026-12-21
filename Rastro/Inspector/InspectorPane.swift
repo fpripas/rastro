@@ -15,6 +15,8 @@ struct InspectorPane: View {
                         PathRow(title: "Absolute", path: metadata.absolutePath,
                                 copyLabel: "Copy Absolute Path", copyHelp: "Copy the absolute path (⇧⌘C)") {
                             model.copyAbsolutePath()
+                        } accessories: {
+                            if metadata.exists { fileActions }
                         }
                         if case .repository(let summary) = model.git {
                             PathRow(title: "In Repository", path: summary.location.relativePath,
@@ -25,9 +27,6 @@ struct InspectorPane: View {
                         }
                         if let destination = metadata.linkDestination {
                             PathRow(title: "Link To", path: destination)
-                        }
-                        if metadata.exists {
-                            fileActions
                         }
                     }
                     GitSection(model: model)
@@ -46,40 +45,42 @@ struct InspectorPane: View {
 }
 
 extension InspectorPane {
-    /// Icons, so both fit on one line however narrow the inspector is.
-    var fileActions: some View {
-        HStack(spacing: 10) {
-            Button { model.revealInFinder() } label: {
-                Label("Reveal in Finder", systemImage: "folder")
-                    .labelStyle(.iconOnly)
-            }
-            .help("Reveal in Finder (⌥⌘R)")
-            OpenWithMenu(model: model, showsIcon: true)
-                .menuStyle(.borderlessButton)
-                .fixedSize()
-                .help("Open With")
-            Spacer(minLength: 0)
+    /// Reveal in Finder and Open With, as icons after the absolute path's copy button.
+    @ViewBuilder var fileActions: some View {
+        Button { model.revealInFinder() } label: {
+            Label("Reveal in Finder", systemImage: "folder")
+                .labelStyle(.iconOnly)
+                .frame(width: 16, height: 14)
         }
         .buttonStyle(.borderless)
-        .controlSize(.large)
-        .padding(.vertical, 2)
+        .controlSize(.small)
+        .foregroundStyle(.secondary)
+        .help("Reveal in Finder (⌥⌘R)")
+        OpenWithMenu(model: model, showsIcon: true)
+            .menuStyle(.borderlessButton)
+            .controlSize(.small)
+            .foregroundStyle(.secondary)
+            .fixedSize()
+            .help("Open With")
     }
 }
 
-/// A caption, the selectable path under it, and a small copy button that briefly shows a checkmark.
-private struct PathRow: View {
+/// A caption, the selectable path under it, and a small copy button that briefly shows a
+/// checkmark, followed by any other actions for the path.
+private struct PathRow<Accessories: View>: View {
     let title: LocalizedStringKey
     let path: String
     var copyLabel: LocalizedStringKey?
     var copyHelp: LocalizedStringKey = ""
     var isCopyEnabled = true
     var copy: (() -> Void)?
+    @ViewBuilder var accessories: Accessories
 
     @State private var didCopy = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
-            HStack(alignment: .center) {
+            HStack(alignment: .center, spacing: 8) {
                 Text(title)
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -106,6 +107,7 @@ private struct PathRow: View {
                         didCopy = false
                     }
                 }
+                accessories
             }
             Text(path)
                 .font(.callout)
@@ -115,5 +117,13 @@ private struct PathRow: View {
                 .accessibilityValue(path)
         }
         .onChange(of: path) { didCopy = false }
+    }
+}
+
+extension PathRow where Accessories == EmptyView {
+    init(title: LocalizedStringKey, path: String, copyLabel: LocalizedStringKey? = nil, copyHelp: LocalizedStringKey = "",
+         isCopyEnabled: Bool = true, copy: (() -> Void)? = nil) {
+        self.init(title: title, path: path, copyLabel: copyLabel, copyHelp: copyHelp, isCopyEnabled: isCopyEnabled,
+                  copy: copy, accessories: { EmptyView() })
     }
 }
