@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Testing
 @testable import Rastro
@@ -98,6 +99,45 @@ struct GitHistoryTests {
         #expect(diff.rows.map(\.kind) == [.added, .gap, .added, .added])
         #expect(diff.rows.map(\.newLine) == [1, nil, 7, 8])
         #expect(diff.rows[1].skipped == 5)
+    }
+
+    @Test func onlyLFSeparatesGitDiffRecords() {
+        let added = "hello\u{2028}world\u{2029}next\r"
+        let diff = DiffPreview(text: "diff --git a/f b/f\n@@ -1,2 +1,2 @@\n-old\r\n+\(added)\n context\n", isTruncated: false)
+        #expect(diff.rows.map(\.kind) == [.removed, .added, .context])
+        #expect(diff.rows.map(\.oldLine) == [1, nil, 2])
+        #expect(diff.rows.map(\.newLine) == [nil, 1, 2])
+        #expect(diff.texts == ["old\r", added, "context"])
+        #expect(diff.text == "old\r\n\(added)\ncontext")
+    }
+
+    @Test @MainActor func diffRotorNavigatesChangesAndPreservesSelectableFileText() throws {
+        let diff = DiffPreview(text: "diff --git a/f b/f\n@@ -1,2 +1,2 @@\n-old\n+\n context\n", isTruncated: false)
+        let view = DiffTextView(usingTextLayoutManager: false)
+        view.isEditable = false
+        view.isSelectable = true
+        view.isRichText = true
+        view.show(diff, zoom: 1)
+        let rotor = try #require(view.accessibilityCustomRotors().first)
+        let search = NSAccessibilityCustomRotor.SearchParameters()
+        search.searchDirection = .next
+        search.filterString = ""
+
+        let removed = try #require(view.rotor(rotor, resultFor: search))
+        #expect(removed.customLabel == "Removed, old line 1: old")
+        #expect(removed.targetRange == diff.rows[0].range)
+        search.currentItem = removed
+        let added = try #require(view.rotor(rotor, resultFor: search))
+        #expect(added.customLabel == "Added, new line 1, blank")
+        #expect(added.targetRange.location == diff.rows[1].range.location)
+        search.currentItem = added
+        #expect(view.rotor(rotor, resultFor: search) == nil)
+        search.searchDirection = .previous
+        #expect(view.rotor(rotor, resultFor: search)?.targetRange == removed.targetRange)
+
+        let text = view.string as NSString
+        view.setSelectedRange(NSRange(location: 0, length: text.length))
+        #expect(text.substring(with: view.selectedRange()) == "old\n\ncontext")
     }
 
     @Test(arguments: [
@@ -227,7 +267,7 @@ struct GitHistoryTests {
 
         // The file as committed before the rename, under its old name.
         let edit = page.commits[2]
-        let fileRequest = GitRevisionRequest(target: target, location: summary.location, commit: edit, kind: .file, filterOverrides: summary.filterOverrides)
+        let fileRequest = GitRevisionRequest(target: target, location: summary.location, commit: edit, kind: .file)
         guard case .file(.markdown(let markdown)) = await inspector.revision(fileRequest) else {
             Issue.record("Expected the committed Markdown")
             return
@@ -236,7 +276,7 @@ struct GitHistoryTests {
         #expect(markdown.source.url.lastPathComponent == "old name.md")
 
         // What the rename commit changed, shown as a rename.
-        let renameRequest = GitRevisionRequest(target: target, location: summary.location, commit: page.commits[1], kind: .changes, filterOverrides: [])
+        let renameRequest = GitRevisionRequest(target: target, location: summary.location, commit: page.commits[1], kind: .changes)
         guard case .diff(let rename) = await inspector.revision(renameRequest) else {
             Issue.record("Expected a diff")
             return
@@ -244,7 +284,7 @@ struct GitHistoryTests {
         #expect(rename.texts.first == "Renamed from docs/old name.md")
         #expect(!rename.text.contains("rename to"))
 
-        let editChanges = GitRevisionRequest(target: target, location: summary.location, commit: edit, kind: .changes, filterOverrides: [])
+        let editChanges = GitRevisionRequest(target: target, location: summary.location, commit: edit, kind: .changes)
         guard case .diff(let editDiff) = await inspector.revision(editChanges) else {
             Issue.record("Expected a diff")
             return
@@ -252,19 +292,13 @@ struct GitHistoryTests {
         #expect(editDiff.addedCount == 2)
         #expect(editDiff.removedCount == 0)
 
-        let local = GitRevisionRequest(target: target, location: summary.location, commit: nil, kind: .changes, filterOverrides: summary.filterOverrides)
+        let local = GitRevisionRequest(target: target, location: summary.location, commit: nil, kind: .changes)
         guard case .diff(let localDiff) = await inspector.revision(local) else {
             Issue.record("Expected the local diff")
             return
         }
         #expect(localDiff.rows.contains { $0.kind == .added && (localDiff.text as NSString).substring(with: $0.range) == "Four" })
         #expect(localDiff.addedCount == 2)
-
-        let blocked = GitRevisionRequest(target: target, location: summary.location, commit: nil, kind: .changes, filterOverrides: nil)
-        guard case .unavailable = await inspector.revision(blocked) else {
-            Issue.record("Local changes must not run without filter overrides")
-            return
-        }
     }
 
     @Test func largeCommittedFilesAreCut() async throws {
@@ -280,7 +314,7 @@ struct GitHistoryTests {
         }
         let commit = try #require(try await inspector.history(GitHistoryRequest(location: summary.location, limit: 5, followRenames: true)).get().commits.first)
         guard case .file(.text(let text)) = await inspector.revision(GitRevisionRequest(target: target, location: summary.location, commit: commit,
-                                                                                         kind: .file, filterOverrides: [])) else {
+                                                                                         kind: .file)) else {
             Issue.record("Expected text")
             return
         }
@@ -327,12 +361,12 @@ struct GitHistoryTests {
         for commit in page.commits {
             for kind in [GitRevisionRequest.Kind.file, .changes] {
                 let content = await inspector.revision(GitRevisionRequest(target: target, location: summary.location, commit: commit,
-                                                                          kind: kind, filterOverrides: summary.filterOverrides))
+                                                                          kind: kind))
                 if case .unavailable(let message) = content { Issue.record("\(kind): \(message)") }
             }
         }
         guard case .diff(let local) = await inspector.revision(GitRevisionRequest(target: target, location: summary.location, commit: nil,
-                                                                                   kind: .changes, filterOverrides: summary.filterOverrides)) else {
+                                                                                   kind: .changes)) else {
             Issue.record("Expected the local diff")
             return
         }

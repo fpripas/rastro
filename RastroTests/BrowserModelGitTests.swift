@@ -84,7 +84,6 @@ struct BrowserModelGitTests {
         guard case .repository(var summary) = summary(root: "/repo", path: path) else { return .none }
         summary.branch = GitBranch(head: .branch("main"), commit: String(repeating: "f", count: 40))
         summary.status = .file(status)
-        summary.filterOverrides = []
         return .repository(summary)
     }
 

@@ -55,6 +55,26 @@ struct ProcessRunnerTests {
         #expect(ContinuousClock.now - start < .seconds(3))
     }
 
+    @Test @MainActor func cancellationDuringLaunchStopsTheChild() async {
+        let launchEntered = Locked(false)
+        let resumeLaunch = DispatchSemaphore(value: 0)
+        let task = Task {
+            try await ProcessRunner.run(executable: URL(filePath: "/bin/sleep"), arguments: ["10"], environment: [:],
+                                        outputLimit: 1024, timeout: .seconds(5)) { process in
+                launchEntered.withLock { $0 = true }
+                guard resumeLaunch.wait(timeout: .now() + 5) == .success else { throw CancellationError() }
+                try process.run()
+            }
+        }
+        #expect(await waitUntil { launchEntered.withLock { $0 } })
+        let start = ContinuousClock.now
+        task.cancel()
+        resumeLaunch.signal()
+        let result = await task.result
+        #expect(throws: ProcessRunError.cancelled) { try result.get() }
+        #expect(ContinuousClock.now - start < .seconds(3))
+    }
+
     @Test func reportsAMissingExecutable() async {
         await #expect {
             try await run("/nonexistent/tool")

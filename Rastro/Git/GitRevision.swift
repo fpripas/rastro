@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 /// What the middle panel shows instead of the working copy.
@@ -15,8 +16,6 @@ struct GitRevisionRequest: Sendable, Equatable {
     /// nil for local changes: the working copy compared with the last commit.
     let commit: GitCommit?
     var kind: Kind
-    /// Settings that switch the repository's filter drivers off, needed to compare the working copy.
-    var filterOverrides: [String]?
     /// Older versions may not be on this Mac, and are never downloaded.
     var isPartialClone = false
 
@@ -59,7 +58,22 @@ struct DiffPreview: Sendable, Identifiable {
 
     init(text source: String, isTruncated: Bool) {
         var parser = DiffParser()
-        source.enumerateLines { line, _ in parser.read(line) }
+        // Git delimits records with LF. CR and Unicode line separators are file content.
+        var source = source
+        source.withUTF8 { bytes in
+            guard var start = bytes.baseAddress else { return }
+            let end = start + bytes.count
+            while let separator = memchr(start, 0x0A, end - start) {
+                let lf = UnsafePointer(separator.assumingMemoryBound(to: UInt8.self))
+                let line = UnsafeBufferPointer(start: start, count: lf - start)
+                parser.read(String(decoding: line, as: UTF8.self))
+                start = lf + 1
+            }
+            if start < end {
+                let line = UnsafeBufferPointer(start: start, count: end - start)
+                parser.read(String(decoding: line, as: UTF8.self))
+            }
+        }
         parser.finishFile()
         if isTruncated {
             let limit = ByteCountFormatter.string(fromByteCount: Int64(GitRevision.diffLimit), countStyle: .file)

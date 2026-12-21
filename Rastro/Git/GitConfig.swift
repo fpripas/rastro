@@ -58,6 +58,15 @@ struct GitConfigSnapshot: Sendable, Equatable {
         timeout: .seconds(5)
     )
 
+    /// A no-match exit is normal. A partial or failed read can't authorize working-tree commands.
+    static func parseComplete(_ output: GitOutput) -> GitConfigSnapshot? {
+        guard !output.isTruncated, output.stderr.isEmpty else { return nil }
+        if output.exitStatus == 1, output.stdout.isEmpty { return GitConfigSnapshot() }
+        guard output.exitStatus == 0, output.stdout.last == 0,
+              String(data: output.stdout, encoding: .utf8) != nil else { return nil }
+        return parse(output.stdout)
+    }
+
     /// `--null` output: each entry is `key\nvalue\0`, or `key\0` for a key without a value.
     static func parse(_ data: Data) -> GitConfigSnapshot {
         var snapshot = GitConfigSnapshot()

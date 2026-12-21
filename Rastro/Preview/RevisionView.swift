@@ -162,9 +162,12 @@ struct DiffView: NSViewRepresentable {
     }
 }
 
-final class DiffTextView: NSTextView {
+final class DiffTextView: NSTextView, @preconcurrency NSAccessibilityCustomRotorItemSearchDelegate {
     private var rows: [DiffPreview.Row] = []
     private var metrics = Metrics(zoom: 1, largestLineNumber: 1)
+    private lazy var changedLinesRotor = NSAccessibilityCustomRotor(
+        label: String(localized: "Changed lines"), itemSearchDelegate: self
+    )
 
     /// Sizes for one zoom level: the gutter holds two number columns and a marker column.
     private struct Metrics {
@@ -200,6 +203,9 @@ final class DiffTextView: NSTextView {
 
     func show(_ diff: DiffPreview, zoom: Double) {
         rows = diff.rows
+        let hasChangedLines = rows.contains { $0.kind == .added || $0.kind == .removed }
+        setAccessibilityCustomRotors(hasChangedLines ? [changedLinesRotor] : [])
+        setAccessibilityHelp(hasChangedLines ? String(localized: "Use the Changed lines rotor to read additions and removals with their line numbers.") : nil)
         metrics = Metrics(zoom: zoom, largestLineNumber: diff.largestLineNumber)
         let paragraph = NSMutableParagraphStyle()
         paragraph.firstLineHeadIndent = metrics.textIndent
@@ -229,6 +235,43 @@ final class DiffTextView: NSTextView {
         needsDisplay = true
     }
 
+    func rotor(_ rotor: NSAccessibilityCustomRotor, resultFor searchParameters: NSAccessibilityCustomRotor.SearchParameters)
+        -> NSAccessibilityCustomRotor.ItemResult? {
+        guard !rows.isEmpty else { return nil }
+        let forward = searchParameters.searchDirection == .next
+        let current = searchParameters.currentItem?.targetRange.location ?? NSNotFound
+        var index = forward ? rows.startIndex : rows.index(before: rows.endIndex)
+        if current != NSNotFound {
+            index = rowIndex(at: current)
+            if !forward || rows[index].range.location <= current { index += forward ? 1 : -1 }
+        }
+        let contents = string as NSString
+        let filter = searchParameters.filterString
+        while rows.indices.contains(index) {
+            let row = rows[index]
+            index += forward ? 1 : -1
+            let position: String
+            switch row.kind {
+            case .added:
+                guard let line = row.newLine else { continue }
+                position = String(localized: "Added, new line \(line)")
+            case .removed:
+                guard let line = row.oldLine else { continue }
+                position = String(localized: "Removed, old line \(line)")
+            default:
+                continue
+            }
+            let text = contents.substring(with: row.range)
+            let label = text.isEmpty ? String(localized: "\(position), blank") : "\(position): \(text)"
+            guard filter.isEmpty || label.localizedStandardContains(filter) else { continue }
+            let result = NSAccessibilityCustomRotor.ItemResult(targetElement: self)
+            result.customLabel = label
+            result.targetRange = row.range.length == 0 ? Self.paragraphRange(of: row, length: contents.length) : row.range
+            return result
+        }
+        return nil
+    }
+
     /// The row's text plus its newline, so paragraph attributes reach empty rows too.
     private static func paragraphRange(of row: DiffPreview.Row, length: Int) -> NSRange {
         NSRange(location: row.range.location, length: min(row.range.length + 1, length - row.range.location))
@@ -249,12 +292,7 @@ final class DiffTextView: NSTextView {
             NSRect(x: metrics.gutterWidth, y: rect.minY, width: 1, height: rect.height).fill()
         }
 
-        var low = 0, high = rows.count - 1
-        while low < high {
-            let mid = (low + high + 1) / 2
-            if rows[mid].range.location <= characters.location { low = mid } else { high = mid - 1 }
-        }
-        var index = low
+        var index = rowIndex(at: characters.location)
         while index < rows.count, rows[index].range.location <= NSMaxRange(characters) {
             let row = rows[index]
             index += 1
@@ -265,6 +303,15 @@ final class DiffTextView: NSTextView {
             guard bounds.intersects(rect) else { continue }
             drawRow(row, in: bounds, firstLineHeight: firstLineHeight(of: row, length: length, layoutManager: layoutManager), clip: rect)
         }
+    }
+
+    private func rowIndex(at location: Int) -> Int {
+        var low = 0, high = rows.count - 1
+        while low < high {
+            let mid = (low + high + 1) / 2
+            if rows[mid].range.location <= location { low = mid } else { high = mid - 1 }
+        }
+        return low
     }
 
     private func rowBounds(_ row: DiffPreview.Row, length: Int, layoutManager: NSLayoutManager, textContainer: NSTextContainer) -> NSRect? {

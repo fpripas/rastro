@@ -54,7 +54,9 @@ private struct HistorySection: View {
                         .disabled(history.isLoading)
                 }
                 if !page.followsRenames {
-                    Text("Renames aren’t followed in a partial clone.").font(.caption).foregroundStyle(.secondary)
+                    Text(summary.isPartialClone ? "Renames aren’t followed in a partial clone." : "Rename history is unavailable while Git status is unavailable.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
             } else if history.isLoading {
                 HStack(spacing: 6) {

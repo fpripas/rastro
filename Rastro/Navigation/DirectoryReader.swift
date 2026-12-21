@@ -46,6 +46,7 @@ enum DirectoryReader {
     /// under the folder's resolved path (for example /private/tmp for /tmp, or a link's target), so
     /// the resolved folder is listed for its fast attribute prefetch and each name is re-rooted.
     static func contents(of url: URL) throws(DirectoryReadError) -> [FileItem] {
+        if Task.isCancelled { throw .cancelled }
         let state = Performance.signposter.beginInterval("List Directory")
         defer { Performance.signposter.endInterval("List Directory", state) }
 
@@ -74,6 +75,7 @@ enum DirectoryReader {
                 items.append(FileItem(url: url.appending(path: name, directoryHint: .notDirectory), name: name, isDirectory: false))
             }
         }
+        if Task.isCancelled { throw .cancelled }
         return FileSorting.sorted(items)
     }
 }

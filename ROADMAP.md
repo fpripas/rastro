@@ -45,8 +45,9 @@ Accepted limitations:
 - History rows are standard buttons: reachable with the pointer, VoiceOver and Full Keyboard Access, without dedicated shortcuts.
 
 ## M3 — First public release
-- macOS packaging and compatibility validation, release notes, screenshots and install instructions.
-- Signing/notarization where available; publish GitHub release with clearly stated support and known limitations.
+- Publish a free, signed and notarized macOS download on GitHub Releases, with release notes, screenshots, installation instructions, supported macOS versions and known limitations.
+- Offer Rastro on the Mac App Store as a paid convenience download, targeting a US price of about $1. Confirm the storefront price in App Store Connect.
+- Validate the Mac App Store build with App Sandbox enabled. Test read-only access to user-selected folders, reopening those folders, and optional Git context inside the sandbox. Document any differences between the two builds.
 - Review performance on documented hardware and collect voluntary issue reports (no telemetry).
 - Homebrew cask and optional rastro CLI launcher.
 

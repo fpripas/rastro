@@ -375,14 +375,14 @@ final class BrowserModel: FileTreeControllerDelegate {
     func showRevision(_ commit: GitCommit) {
         guard let target, let summary = currentGitSummary else { return }
         openRevision(GitRevisionRequest(target: target, location: summary.location, commit: commit, kind: revisionKind,
-                                        filterOverrides: summary.filterOverrides, isPartialClone: summary.isPartialClone))
+                                        isPartialClone: summary.isPartialClone))
     }
 
     /// Shows the working copy's changes since the last commit.
     func showLocalChanges() {
         guard let target, let summary = currentGitSummary, summary.hasLocalChanges else { return }
         openRevision(GitRevisionRequest(target: target, location: summary.location, commit: nil, kind: .changes,
-                                        filterOverrides: summary.filterOverrides, isPartialClone: summary.isPartialClone))
+                                        isPartialClone: summary.isPartialClone))
     }
 
     func setRevisionKind(_ kind: GitRevisionRequest.Kind) {
@@ -417,14 +417,14 @@ final class BrowserModel: FileTreeControllerDelegate {
 
     /// Loads the first page of history when the described file or its HEAD changed.
     private func updateHistory(for state: GitState, target: URL) {
-        guard case .repository(let summary) = state, summary.hasHistory else {
+        guard case .repository(let summary) = state, let head = summary.historyHead else {
             historyTask?.cancel()
             fileHistory = nil
             return
         }
-        let key = "\(target.pathKey)\n\(summary.location.relativePath)\n\(summary.branch?.commit ?? "")"
+        let key = "\(target.pathKey)\n\(summary.location.relativePath)\n\(head)\n\(summary.historyFollowsRenames)"
         guard fileHistory?.key != key else { return }
-        let request = GitHistoryRequest(location: summary.location, limit: GitHistory.pageSize, followRenames: !summary.isPartialClone)
+        let request = GitHistoryRequest(location: summary.location, limit: GitHistory.pageSize, followRenames: summary.historyFollowsRenames)
         fileHistory = FileHistory(key: key, request: request)
         startHistoryLoad(request, key: key)
     }
@@ -545,7 +545,7 @@ final class BrowserModel: FileTreeControllerDelegate {
         updateGitWatcher(for: state)
         updateHistory(for: state, target: target)
         if let request = revision?.request, request.isLocalChanges {
-            if case .repository(let summary) = state, summary.hasLocalChanges {
+            if case .repository(let summary) = state, summary.hasLocalChanges || summary.status == nil {
                 openRevision(request, keepingContent: true)
             } else {
                 showWorkingCopy() // committed or reverted elsewhere: nothing left to compare

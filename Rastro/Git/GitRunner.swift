@@ -117,8 +117,8 @@ enum GitSafety {
             }
         }
         if subcommand == "cat-file" {
-            // Only `cat-file blob|-s <commit>:<path>`: raw bytes, never filtered or converted.
-            guard arguments.count == 3, ["blob", "-s"].contains(arguments[1]), isObjectPath(arguments[2]) else {
+            // Only raw committed bytes, or their type and size. No filters or conversion.
+            guard arguments.count == 3, ["blob", "-s", "-t"].contains(arguments[1]), isObjectPath(arguments[2]) else {
                 throw .disallowed(arguments.joined(separator: " "))
             }
         }

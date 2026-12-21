@@ -33,7 +33,8 @@ enum ProcessRunner {
         directory: URL? = nil,
         environment: [String: String],
         outputLimit: Int,
-        timeout: Duration
+        timeout: Duration,
+        launch: @escaping @Sendable (Process) throws -> Void = { try $0.run() }
     ) async throws(ProcessRunError) -> ProcessOutput {
         let handle = ProcessHandle()
         let result = await withTaskCancellationHandler {
@@ -41,7 +42,7 @@ enum ProcessRunner {
                 DispatchQueue.global(qos: .utility).async {
                     continuation.resume(returning: runBlocking(
                         handle: handle, executable: executable, arguments: arguments, directory: directory,
-                        environment: environment, outputLimit: outputLimit, timeout: timeout
+                        environment: environment, outputLimit: outputLimit, timeout: timeout, launch: launch
                     ))
                 }
             }
@@ -58,7 +59,8 @@ enum ProcessRunner {
         directory: URL?,
         environment: [String: String],
         outputLimit: Int,
-        timeout: Duration
+        timeout: Duration,
+        launch: (Process) throws -> Void
     ) -> Result<ProcessOutput, ProcessRunError> {
         let process = Process()
         process.executableURL = executable
@@ -79,11 +81,14 @@ enum ProcessRunner {
 
         guard handle.attach(process) else { return .failure(.cancelled) }
         do {
-            try process.run()
+            try launch(process)
         } catch {
             handle.markExited()
+            if handle.stopReason == .cancelled { return .failure(.cancelled) }
             return .failure(.launchFailed(error.localizedDescription))
         }
+        // Cancellation can arrive after attachment but before the process is running.
+        handle.stopIfRequested()
 
         // Drain stderr concurrently (keeping only the first part) so the child never blocks on it.
         let stderrBox = DataBox()
@@ -156,6 +161,7 @@ private final class ProcessHandle: @unchecked Sendable {
     private var process: Process?
     private var reason: StopReason?
     private var hasExited = false
+    private var sentTermination = false
 
     var stopReason: StopReason? { lock.withLock { reason } }
 
@@ -174,9 +180,14 @@ private final class ProcessHandle: @unchecked Sendable {
 
     /// Asks the child to stop with SIGTERM, then kills it if it is still running shortly after.
     func stop(_ stopReason: StopReason) {
+        lock.withLock { if reason == nil { reason = stopReason } }
+        stopIfRequested()
+    }
+
+    func stopIfRequested() {
         let pid: pid_t? = lock.withLock {
-            if reason == nil { reason = stopReason }
-            guard let process, !hasExited, process.isRunning else { return nil }
+            guard reason != nil, let process, !hasExited, !sentTermination, process.isRunning else { return nil }
+            sentTermination = true
             return process.processIdentifier
         }
         guard let pid else { return }
