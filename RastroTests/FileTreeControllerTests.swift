@@ -68,6 +68,46 @@ struct FileTreeControllerTests {
         #expect(try requireNode("nested").children == nil)
     }
 
+    @Test(arguments: [true, false])
+    func leavingAFolderCancelsItsReader(changeScope: Bool) async throws {
+        let docs = dir.url.appending(path: "docs")
+        let reads = Locked(0)
+        let wasCancelled = Locked(false)
+        let resume = DispatchSemaphore(value: 0)
+        let tree = FileTreeController { url throws(DirectoryReadError) in
+            if url.pathKey == docs.pathKey {
+                let firstRead = reads.withLock { count in
+                    count += 1
+                    return count == 1
+                }
+                if firstRead {
+                    _ = resume.wait(timeout: .now() + 5)
+                    wasCancelled.withLock { $0 = Task.isCancelled }
+                }
+            }
+            return try DirectoryReader.contents(of: url)
+        }
+        defer { resume.signal() }
+        tree.setScope(.folder(dir.url), selecting: nil, expanded: [])
+        #expect(await waitUntil { tree.root.children != nil })
+        let node = try #require(tree.root.children?.first { $0.item.url.pathKey == docs.pathKey })
+        tree.outlineView.expandItem(node)
+        #expect(await waitUntil { reads.withLock { $0 } == 1 })
+        if changeScope {
+            tree.setScope(.locations, selecting: nil, expanded: [])
+        } else {
+            tree.outlineView.collapseItem(node)
+        }
+        resume.signal()
+        #expect(await waitUntil { wasCancelled.withLock { $0 } })
+        #expect(node.children == nil)
+        #expect(!node.isLoading)
+        if !changeScope {
+            tree.outlineView.expandItem(node)
+            #expect(await waitUntil { node.children?.contains { $0.item.name == "guide.md" } == true })
+        }
+    }
+
     @Test func unreadableFolderShowsAMessageRow() async throws {
         await open()
         tree.outlineView.expandItem(try requireNode("locked"))

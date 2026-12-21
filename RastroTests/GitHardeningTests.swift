@@ -50,7 +50,7 @@ struct GitHardeningTests {
 
         // The checked-out version is here; the older one isn't, and is never downloaded.
         func revision(_ commit: GitCommit, _ kind: GitRevisionRequest.Kind) async -> GitRevisionContent {
-            await inspector.revision(GitRevisionRequest(target: target, location: file.location, commit: commit, kind: kind, filterOverrides: [],
+            await inspector.revision(GitRevisionRequest(target: target, location: file.location, commit: commit, kind: kind,
                                                         isPartialClone: file.isPartialClone))
         }
         guard case .file(.text(let current)) = await revision(page.commits[0], .file) else {
@@ -99,7 +99,7 @@ struct GitHardeningTests {
         let blob = try fixture.run(["rev-parse", "\(commit.hash):a.txt"], in: objectRepo).trimmingCharacters(in: .whitespacesAndNewlines)
         try FileManager.default.removeItem(at: objectRepo.appending(path: ".git/objects/\(blob.prefix(2))/\(blob.dropFirst(2))"))
         guard case .unavailable = await inspector.revision(GitRevisionRequest(target: objectRepo.appending(path: "a.txt"), location: file.location,
-                                                                              commit: commit, kind: .file, filterOverrides: [])) else {
+                                                                              commit: commit, kind: .file)) else {
             Issue.record("Expected a missing object to be reported")
             return
         }
@@ -131,14 +131,14 @@ struct GitHardeningTests {
             let page = try await inspector.history(GitHistoryRequest(location: file.location, limit: 10, followRenames: true)).get()
             #expect(page.commits.count == 2, "\(name)")
             #expect(page.commits.allSatisfy { $0.path == "odd/\(name)" }, "\(name)")
-            let request = GitRevisionRequest(target: target, location: file.location, commit: page.commits[1], kind: .file, filterOverrides: [])
+            let request = GitRevisionRequest(target: target, location: file.location, commit: page.commits[1], kind: .file)
             switch await inspector.revision(request) {
             case .file(.text(let text)): #expect(text.text == "one\n", "\(name)")
             case .file(.markdown(let markdown)): #expect(markdown.source.text == "one\n", "\(name)")
             default: Issue.record("Expected the committed text for \(name)")
             }
             guard case .diff(let diff) = await inspector.revision(GitRevisionRequest(target: target, location: file.location, commit: page.commits[0],
-                                                                                     kind: .changes, filterOverrides: [])) else {
+                                                                                     kind: .changes)) else {
                 Issue.record("Expected a diff for \(name)")
                 continue
             }

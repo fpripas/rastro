@@ -17,14 +17,18 @@ struct GitSummary: Sendable, Equatable {
     var statusNote: String?
     var remotes: [GitRemote] = []
     var isPartialClone = false
-    /// `-c` settings that switch the repository's filters off; nil when that isn't possible.
-    var filterOverrides: [String]?
+    /// HEAD when the selected file has a committed blob but working-tree status is unavailable.
+    var committedFileHead: String?
 
     /// History and diffs are offered for files Git tracks, once there is a commit.
-    var hasHistory: Bool {
-        guard !location.isFolder, branch?.commit != nil, case .file(let state) = status else { return false }
-        return state.isTracked
+    var historyHead: String? {
+        guard !location.isFolder else { return nil }
+        if case .file(let state) = status, state.isTracked { return branch?.commit }
+        return committedFileHead
     }
+
+    var hasHistory: Bool { historyHead != nil }
+    var historyFollowsRenames: Bool { !isPartialClone && committedFileHead == nil }
 
     var hasLocalChanges: Bool {
         guard hasHistory, case .file(.changed) = status else { return false }
@@ -83,27 +87,42 @@ struct GitInspector: Sendable {
         var summary = GitSummary(location: location)
         let root = location.repository.rootURL
         do {
-            let config = GitConfigSnapshot.parse(try await runner.run(GitConfigSnapshot.command, in: root).stdout)
-            summary.remotes = config.remotes
-            summary.isPartialClone = config.isPartialClone
-            summary.filterOverrides = config.filterOverrides
-            guard let overrides = config.filterOverrides else {
-                summary.statusNote = String(localized: "Status isn’t shown because this repository configures a filter that Rastro can’t safely switch off.")
-                return summary
+            let config = GitConfigSnapshot.parseComplete(try await runner.run(GitConfigSnapshot.command, in: root))
+            if let config {
+                summary.remotes = config.remotes
+                summary.isPartialClone = config.isPartialClone
             }
-            let output = try await runner.run(
-                GitStatusReport.command(relativePath: location.relativePath, isFolder: location.isFolder), in: root, overrides: overrides)
-            guard output.succeeded else {
-                summary.statusNote = String(localized: "Git couldn’t read the status: \(output.errorSummary)")
-                return summary
+            if let overrides = config?.filterOverrides {
+                let output = try await runner.run(
+                    GitStatusReport.command(relativePath: location.relativePath, isFolder: location.isFolder), in: root, overrides: overrides)
+                if output.succeeded {
+                    let report = GitStatusReport.parse(output.stdout, isTruncated: output.isTruncated)
+                    summary.branch = report.branch
+                    summary.status = report.status(for: location.relativePath, isFolder: location.isFolder)
+                } else {
+                    summary.statusNote = String(localized: "Git couldn’t read the status: \(output.errorSummary)")
+                }
+            } else {
+                summary.statusNote = String(localized: "Status isn’t shown because Rastro couldn’t verify that Git filters are disabled.")
             }
-            let report = GitStatusReport.parse(output.stdout, isTruncated: output.isTruncated)
-            summary.branch = report.branch
-            summary.status = report.status(for: location.relativePath, isFolder: location.isFolder)
         } catch {
             summary.statusNote = Self.message(for: error)
         }
+        if summary.status == nil, !location.isFolder, !Task.isCancelled {
+            summary.committedFileHead = await committedFileHead(at: location, runner: runner)
+        }
         return summary
+    }
+
+    private func committedFileHead(at location: GitLocation, runner: GitRunner) async -> String? {
+        let root = location.repository.rootURL
+        let command = GitCommand(arguments: ["rev-parse", "--verify", "HEAD"], outputLimit: 128, timeout: .seconds(5))
+        guard let output = try? await runner.run(command, in: root), output.exitStatus == 0, !output.isTruncated else { return nil }
+        let head = output.text.trimmingCharacters(in: .newlines)
+        guard GitSafety.isCommitHash(head) else { return nil }
+        let type = GitCommand(arguments: ["cat-file", "-t", "\(head):\(location.relativePath)"], outputLimit: 64, timeout: .seconds(5))
+        guard let object = try? await runner.run(type, in: root), object.exitStatus == 0, object.text == "blob\n" else { return nil }
+        return head
     }
 
     /// Commits that changed one file, newest first.
@@ -136,11 +155,12 @@ struct GitInspector: Sendable {
         let root = request.location.repository.rootURL
         do {
             guard let commit = request.commit else {
-                guard let overrides = request.filterOverrides else {
-                    return .unavailable(String(localized: "Local changes aren’t shown because this repository configures a filter that Rastro can’t safely switch off."))
+                let config = GitConfigSnapshot.parseComplete(try await runner.run(GitConfigSnapshot.command, in: root))
+                guard let overrides = config?.filterOverrides else {
+                    return .unavailable(String(localized: "Local changes aren’t shown because Rastro couldn’t verify that Git filters are disabled."))
                 }
                 let output = try await runner.run(GitRevision.localDiffCommand(request.location), in: root, overrides: overrides)
-                guard output.succeeded else { return .unavailable(Self.revisionMessage(for: output, isPartialClone: request.isPartialClone)) }
+                guard output.succeeded else { return .unavailable(Self.revisionMessage(for: output, isPartialClone: config?.isPartialClone == true)) }
                 return .diff(DiffPreview(text: output.text, isTruncated: output.isTruncated))
             }
             switch request.kind {

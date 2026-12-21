@@ -104,6 +104,22 @@ struct GitStatusParsingTests {
         #expect(parsed.isTruncated)
     }
 
+    @Test func acceptsOnlyCompleteSuccessfulConfigReadsOrCleanNoMatch() {
+        var output = GitOutput(stdout: Data(), stderr: "", exitStatus: 1, isTruncated: false)
+        #expect(GitConfigSnapshot.parseComplete(output) == GitConfigSnapshot())
+        output.stdout = Data("remote.origin.url\nhttps://example.invalid/repo\0".utf8)
+        #expect(GitConfigSnapshot.parseComplete(output) == nil)
+        output.exitStatus = 0
+        #expect(GitConfigSnapshot.parseComplete(output)?.remotes.count == 1)
+        output.isTruncated = true
+        #expect(GitConfigSnapshot.parseComplete(output) == nil)
+        output.isTruncated = false
+        output.stdout.removeLast()
+        #expect(GitConfigSnapshot.parseComplete(output) == nil)
+        output = GitOutput(stdout: Data(), stderr: "git reported a read error", exitStatus: 1, isTruncated: false)
+        #expect(GitConfigSnapshot.parseComplete(output) == nil)
+    }
+
     @Test func parsesConfig() {
         let records: [String] = [
             "remote.origin.url\nhttps://user:secret@github.com/o/r.git",

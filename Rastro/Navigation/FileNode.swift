@@ -22,11 +22,14 @@ final class FileNode {
     var isLoading = false
     var showsLoadingRow = false
     var loadGeneration = 0
+    var loadTask: Task<Void, Never>?
     /// Remembered so expansion survives hiding/showing and history navigation.
     var isExpanded = false
 
     let message: String
     private var messageNodes: [String: FileNode] = [:]
+
+    deinit { loadTask?.cancel() }
 
     init(kind: Kind, item: FileItem, parent: FileNode? = nil) {
         self.kind = kind

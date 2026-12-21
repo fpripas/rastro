@@ -31,11 +31,13 @@ final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineView
 
     private var watchers: [String: FileSystemWatcher] = [:]
     private var refreshTasks: [String: Task<Void, Never>] = [:]
+    private let readDirectory: @Sendable (URL) throws(DirectoryReadError) -> [FileItem]
     static let maximumWatchers = 512
     static let refreshDelay: Duration = .milliseconds(150)
     static let loadingRowDelay: Duration = .milliseconds(250)
 
-    override init() {
+    init(readDirectory: @escaping @Sendable (URL) throws(DirectoryReadError) -> [FileItem] = DirectoryReader.contents) {
+        self.readDirectory = readDirectory
         root = FileNode(kind: .root, item: FileItem(url: URL(filePath: "/"), name: "", isDirectory: true))
         super.init()
         let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("name"))
@@ -96,6 +98,8 @@ final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineView
             if let node = existing[location.id], case .location(let old) = node.kind, old == location { return node }
             return FileNode(kind: .location(location), item: location.item, parent: root)
         }
+        let retained = Set((root.children ?? []).map(ObjectIdentifier.init))
+        for node in existing.values where !retained.contains(ObjectIdentifier(node)) { stopAllWork(in: node) }
         updateDisplay(of: root)
     }
 
@@ -168,6 +172,7 @@ final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineView
 
     private func load(_ node: FileNode, isRefresh: Bool) {
         guard node.isExpandable, !node.isMessage else { return }
+        node.loadTask?.cancel()
         node.loadGeneration += 1
         let generation = node.loadGeneration
         node.isLoading = true
@@ -184,20 +189,29 @@ final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineView
             }
         }
 
-        Task { [weak self, weak node] in
-            let result = await Task.detached(priority: .userInitiated) { () -> Result<[FileItem], DirectoryReadError> in
+        let readDirectory = readDirectory
+        node.loadTask = Task.detached(priority: .userInitiated) { [weak self, weak node] in
+            guard !Task.isCancelled else { return }
+            let result: Result<[FileItem], DirectoryReadError>
+            do throws(DirectoryReadError) {
                 if checksLoop {
                     // A link that resolves to one of its own ancestors would expand forever.
                     let target = url.resolvingSymlinksInPath().pathKey
                     if ancestorURLs.contains(where: { $0.resolvingSymlinksInPath().pathKey == target }) {
-                        return .failure(.other(String(localized: "Link to an enclosing folder; not expanded.")))
+                        throw .other(String(localized: "Link to an enclosing folder; not expanded."))
                     }
                 }
-                do { return .success(try DirectoryReader.contents(of: url)) } catch { return .failure(DirectoryReadError(error)) }
-            }.value
-            guard let self, let node, node.loadGeneration == generation else { return }
-            self.apply(result, to: node)
+                result = .success(try readDirectory(url))
+            } catch { result = .failure(error) }
+            guard !Task.isCancelled else { return }
+            await self?.finishLoad(result, for: node, generation: generation)
         }
+    }
+
+    private func finishLoad(_ result: Result<[FileItem], DirectoryReadError>, for node: FileNode?, generation: Int) {
+        guard let node, node.loadGeneration == generation else { return }
+        node.loadTask = nil
+        apply(result, to: node)
     }
 
     private func apply(_ result: Result<[FileItem], DirectoryReadError>, to node: FileNode) {
@@ -364,22 +378,17 @@ final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineView
         }
     }
 
-    private func stopWatching(subtree node: FileNode) {
+    private func stopAllWork(in node: FileNode) {
         var nodes = [node]
         while let current = nodes.popLast() {
             let key = current.item.id
             watchers.removeValue(forKey: key)?.cancel()
             refreshTasks.removeValue(forKey: key)?.cancel()
-            nodes.append(contentsOf: current.children ?? [])
-        }
-    }
-
-    private func stopAllWork(in node: FileNode) {
-        stopWatching(subtree: node)
-        var nodes = [node]
-        while let current = nodes.popLast() {
+            current.loadTask?.cancel()
+            current.loadTask = nil
             current.loadGeneration += 1
             current.isLoading = false
+            current.showsLoadingRow = false
             nodes.append(contentsOf: current.children ?? [])
         }
     }
@@ -462,15 +471,21 @@ final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineView
     func outlineViewItemDidExpand(_ notification: Notification) {
         guard let node = notification.userInfo?["NSObject"] as? FileNode else { return }
         // NSOutlineView re-expands remembered children; make sure they are watched and current.
-        for child in node.displayChildren where outlineView.isItemExpanded(child) && child.children != nil {
-            watch(child)
+        var expanded = node.displayChildren.filter { outlineView.isItemExpanded($0) }
+        while let child = expanded.popLast() {
+            if child.children == nil {
+                if !child.isLoading { load(child, isRefresh: false) }
+            } else {
+                watch(child)
+                expanded.append(contentsOf: child.displayChildren.filter { outlineView.isItemExpanded($0) })
+            }
         }
     }
 
     func outlineViewItemDidCollapse(_ notification: Notification) {
         guard let node = notification.userInfo?["NSObject"] as? FileNode else { return }
         node.isExpanded = false
-        stopWatching(subtree: node)
+        stopAllWork(in: node)
     }
 }
 
