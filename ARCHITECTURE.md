@@ -129,4 +129,4 @@ Markdown links act only on click: http, https and mailto open in the default app
 **Navigation bar.** A SwiftUI bar above the outline holds Locations and Home buttons, and at its end an icon that runs `FileTreeController.collapseAllFolders`, the same as View → Collapse All Folders. The one matching the window's scope is shown selected, Home included.
 
 ## Distribution
-Publish free universal macOS builds on GitHub Releases using the `Rastro` scheme and the `Release` configuration. Sign the app with Developer ID, notarize and staple it, and publish the ZIP with its SHA-256 checksum and release notes. See [GitHub Releases](https://github.com/fpripas/rastro/releases).
+Publish free universal macOS builds on GitHub Releases using the `Rastro` scheme and the `Release` configuration. Sign the app with Developer ID, notarize and staple it, and publish the ZIP with its SHA-256 checksum and release notes. See the [release process](docs/RELEASING.md).

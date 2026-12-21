@@ -94,6 +94,8 @@ Arrow and Return shortcuts apply while the file list has focus.
 - [Product specification](SPEC.md)
 - [Technical architecture](ARCHITECTURE.md)
 - [Roadmap](ROADMAP.md)
+- [Release notes](docs/releases)
+- [Release process](docs/RELEASING.md)
 - [Contributor and coding agent guidelines](AGENTS.md)
 - [Third-party notices](THIRD_PARTY_NOTICES.md)
 
