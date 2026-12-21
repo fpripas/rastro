@@ -1,6 +1,6 @@
 # Rastro — Product specification
 
-Status: proposed v0.1, documentation only.
+Product specification for v0.1.
 
 ## Purpose
 Rastro is a fast, native, Git-aware macOS file explorer for reading local files and understanding their history. The filesystem is the workspace. Browsing must never intentionally modify visited files, directories, or Git repositories.
@@ -68,4 +68,4 @@ No account, telemetry, workspace import, in-folder metadata, hidden app files, p
 - All preview and Git work is cancellable/off the main thread, with errors surfaced unobtrusively. No hard performance promises until measured.
 
 ## Out of scope for v0.1
-File editing, create/move/delete, Git staging/commit/push/pull/merge, terminal, cloud sync, AI chat, background indexing, plugins and cross-platform support. Distribution and CLI are subsequent milestones unless required for testing.
+File editing, create/move/delete, Git staging/commit/push/pull/merge, terminal, cloud sync, AI chat, background indexing, plugins, a CLI launcher and cross-platform support.

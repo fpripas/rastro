@@ -1,6 +1,6 @@
 # Rastro — Roadmap
 
-M0, M1 and M2 are implemented; nothing is released yet. M3 is next. Favor a trustworthy small release over breadth.
+M0, M1 and M2 are implemented. The free v0.1.0 release is available on GitHub.
 
 ## M0 — Foundation (done)
 - Establish product spec, architecture, contributor instructions and licensing.
@@ -45,9 +45,7 @@ Accepted limitations:
 - History rows are standard buttons: reachable with the pointer, VoiceOver and Full Keyboard Access, without dedicated shortcuts.
 
 ## M3 — First public release
-- Publish a free, signed and notarized macOS download on GitHub Releases, with release notes, screenshots, installation instructions, supported macOS versions and known limitations.
-- Offer Rastro on the Mac App Store as a paid convenience download, targeting a US price of about $1. Confirm the storefront price in App Store Connect.
-- Validate the Mac App Store build with App Sandbox enabled. Test read-only access to user-selected folders, reopening those folders, and optional Git context inside the sandbox. Document any differences between the two builds.
+- Published the free, signed and notarized macOS ZIP and checksum. [GitHub release v0.1.0](https://github.com/fpripas/rastro/releases/tag/v0.1.0)
 - Review performance on documented hardware and collect voluntary issue reports (no telemetry).
 - Homebrew cask and optional rastro CLI launcher.
 
