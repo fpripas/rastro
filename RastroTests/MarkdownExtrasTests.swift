@@ -255,7 +255,7 @@ struct BrowserModelLinkTests {
         await model.followLink(file("docs/guide.md"), from: readme)
         #expect(model.trailItems.map(\.lastPathComponent) == ["README.md", "guide.md"])
         #expect(model.target?.pathKey == file("docs/guide.md").pathKey)
-        #expect(model.selection?.pathKey == readme.pathKey, "the file list keeps its selection")
+        #expect(model.selection?.pathKey == file("docs/guide.md").pathKey, "the file list follows the document shown")
         #expect(await waitUntil { model.metadata?.name == "guide.md" })
 
         await model.followLink(URL(string: "setup.md#setup", relativeTo: file("docs/guide.md"))!.absoluteURL, from: file("docs/guide.md"))
@@ -274,6 +274,49 @@ struct BrowserModelLinkTests {
         #expect(model.trailItems.isEmpty, "a link to the start goes back to it")
         #expect(model.target?.pathKey == readme.pathKey)
         #expect(!model.canGoForward, "following a link clears Forward")
+    }
+
+    @Test func followedDocumentsAreRevealedInTheFileList() async {
+        let model = makeModel()
+        model.select(readme)
+        #expect(await waitUntil { model.tree.selectedURL?.pathKey == readme.pathKey })
+        await model.followLink(file("docs/guide.md"), from: readme)
+        #expect(await waitUntil { model.tree.selectedURL?.pathKey == file("docs/guide.md").pathKey },
+                "the docs folder opens and the guide is selected")
+        #expect(model.scope == .folder(dir.url), "the file list keeps its folder")
+        #expect(model.trailItems.count == 2, "revealing the document doesn't end the trail")
+        #expect(model.tree.expandedURLs().map(\.pathKey) == [file("docs").pathKey])
+
+        await model.followLink(file("docs/setup.md"), from: file("docs/guide.md"))
+        #expect(await waitUntil { model.tree.selectedURL?.pathKey == file("docs/setup.md").pathKey })
+        model.goBack()
+        #expect(model.tree.selectedURL?.pathKey == file("docs/guide.md").pathKey, "Back selects the previous document")
+        model.goBack()
+        #expect(model.tree.selectedURL?.pathKey == readme.pathKey)
+        #expect(model.trailItems.isEmpty)
+        try? await Task.sleep(for: .milliseconds(200))
+        #expect(model.canGoForward, "the tree reporting the selection back doesn't end the trail")
+    }
+
+    @Test func documentsTheFileListCantShowLeaveItUnselected() async throws {
+        _ = try dir.file(".private/notes.md", "# Notes\n")
+        let model = BrowserModel(defaults: defaults, homeURL: dir.url, initialScope: .folder(file("docs")), discoversLocations: false)
+        let guide = file("docs/guide.md")
+        model.select(guide)
+        #expect(await waitUntil { model.tree.selectedURL?.pathKey == guide.pathKey })
+        await model.followLink(readme, from: guide)
+        #expect(model.scope == .folder(file("docs")), "a link never changes the file list's folder")
+        #expect(model.target?.pathKey == readme.pathKey)
+        #expect(model.selection == nil)
+        #expect(model.tree.selectedURL == nil)
+        model.goBack()
+        #expect(model.tree.selectedURL?.pathKey == guide.pathKey)
+
+        let home = makeModel()
+        home.select(readme)
+        await home.followLink(file(".private/notes.md"), from: readme)
+        #expect(home.target?.lastPathComponent == "notes.md")
+        #expect(home.selection == nil, "hidden files stay out of the list while they're hidden")
     }
 
     @Test func breadcrumbClicksGoBackAndSelectionEndsTheTrail() async {
@@ -356,5 +399,16 @@ struct SyntaxColorTests {
         let tokens = PreviewLoader.syntaxTokens("#!/usr/bin/env python3\nimport os\n", url: URL(filePath: "/tmp/tool"))
         #expect(tokens.contains { $0.kind == .keyword })
         #expect(PreviewLoader.syntaxTokens("import os\n", url: URL(filePath: "/tmp/notes.txt")).isEmpty)
+    }
+}
+
+struct RevealChainTests {
+    @Test func foldersBetweenTheBaseAndTheItem() {
+        #expect(FileTreeController.folders(from: "/a", to: "/a/b/c/d.md", including: false) == ["/a/b", "/a/b/c"])
+        #expect(FileTreeController.folders(from: "/a", to: "/a/d.md", including: false) == [])
+        #expect(FileTreeController.folders(from: "/a", to: "/a/d.md", including: true) == ["/a"])
+        #expect(FileTreeController.folders(from: "/", to: "/a/d.md", including: true) == ["/", "/a"])
+        #expect(FileTreeController.folders(from: "/a", to: "/ab/d.md", including: false) == nil, "a sibling with a longer name isn't inside")
+        #expect(FileTreeController.folders(from: "/a", to: "/a", including: false) == nil)
     }
 }

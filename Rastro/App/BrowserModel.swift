@@ -375,7 +375,21 @@ final class BrowserModel: FileTreeControllerDelegate {
     private func showTrail(_ trail: DocumentTrail, keepingAnchor: Bool = false) {
         self.trail = trail
         if !keepingAnchor { anchorRequest = nil }
+        revealInFileList(trail.current)
         refreshTarget(resetContent: true)
+    }
+
+    /// Opens the file list's folders down to the document shown and selects it, when the list
+    /// can show it; the list's folder never changes. Otherwise the list shows no selection.
+    /// The selection is set first, so the tree reporting it back doesn't end the trail.
+    private func revealInFileList(_ url: URL) {
+        if tree.canReveal(url) {
+            selection = url
+            tree.reveal(url)
+        } else {
+            selection = nil
+            tree.select(nil)
+        }
     }
 
     /// Drops the trail. Returns whether it was deciding the target.

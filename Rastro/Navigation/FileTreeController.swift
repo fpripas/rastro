@@ -184,6 +184,85 @@ final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineView
         }
     }
 
+    /// Whether `url` is inside what the outline shows (its folder, or one of the locations) and not
+    /// hidden by the hidden-file filter, so `reveal` can show it without changing the outline's root.
+    func canReveal(_ url: URL) -> Bool {
+        revealChain(for: url) != nil
+    }
+
+    /// Expands the folders down to `url` and selects its row, loading folders as needed; the
+    /// outline's root never changes. The row is selected without telling the delegate when it is
+    /// already listed; once it appears after loading, the delegate is told like any restored
+    /// selection.
+    func reveal(_ url: URL) {
+        guard let chain = revealChain(for: url) else { return }
+        let key = url.pathKey
+        if let node = visibleNode(for: key) {
+            pendingSelection = nil
+            select(node, notify: false)
+            return
+        }
+        pendingSelection = key
+        pendingExpansion.formUnion(chain)
+        withSuppressedSelectionCallbacks { outlineView.deselectAll(nil) }
+        // Open what is already listed; folders that still have to load carry on in `apply`.
+        var parent = root
+        for folder in chain {
+            guard let node = parent.displayChildren.first(where: { !$0.isMessage && $0.item.id == folder }) else { return }
+            pendingExpansion.remove(folder)
+            if !outlineView.isItemExpanded(node) { outlineView.expandItem(node) }
+            guard node.children != nil else { return }
+            parent = node
+        }
+        if let node = visibleNode(for: key) {
+            pendingSelection = nil
+            select(node, notify: false)
+        }
+    }
+
+    /// The folders to expand, outermost first, to show `url`: below the outline's folder, or from
+    /// the location that holds it most closely. nil when the outline can't show it.
+    private func revealChain(for url: URL) -> [String]? {
+        let key = url.pathKey
+        let base: String
+        let includesBase: Bool
+        switch scope {
+        case .folder(let folder):
+            base = folder.pathKey
+            includesBase = false
+        case .locations:
+            let holders = (root.children ?? []).map(\.item.id).filter { Self.isInside(key, $0) }
+            guard let closest = holders.max(by: { $0.count < $1.count }) else { return nil }
+            base = closest
+            includesBase = true
+        }
+        guard let chain = Self.folders(from: base, to: key, including: includesBase) else { return nil }
+        // Dot files are hidden; one below the base can't be shown until hidden files are.
+        if !showsHiddenFiles {
+            let names = (key as NSString).pathComponents.dropFirst((base as NSString).pathComponents.count)
+            if names.contains(where: { $0.hasPrefix(".") }) { return nil }
+        }
+        return chain
+    }
+
+    /// The folders between `base` and the item at `key`, outermost first: `base` itself when
+    /// `including`, never the item. nil when the item isn't inside `base`.
+    nonisolated static func folders(from base: String, to key: String, including: Bool) -> [String]? {
+        guard isInside(key, base) else { return nil }
+        var result: [String] = []
+        var folder = (key as NSString).deletingLastPathComponent
+        while folder != base, isInside(folder, base) {
+            result.append(folder)
+            folder = (folder as NSString).deletingLastPathComponent
+        }
+        if including { result.append(base) }
+        return result.reversed()
+    }
+
+    nonisolated static func isInside(_ key: String, _ folder: String) -> Bool {
+        folder == "/" ? key != "/" && key.hasPrefix("/") : key.hasPrefix(folder + "/")
+    }
+
     func focus() {
         outlineView.window?.makeFirstResponder(outlineView)
     }
