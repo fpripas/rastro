@@ -16,6 +16,12 @@ Rastro is designed for developers, founders, knowledge-base users and anyone exp
 | --- | --- | --- |
 | Browse from your last open folder or macOS Locations with mouse or keyboard. Git roots are visually distinct. | Read formatted Markdown, source, images, PDFs and other supported files on selection. | Inspect repository context, per-file Git history and local diffs; copy absolute or Git-relative paths. |
 
+## Screenshots
+
+![Rastro browsing a sample folder with a rendered Markdown guide and file history](docs/screenshots/rastro-markdown.png)
+
+![Rastro showing additions and deletions from a selected Git commit alongside the file history](docs/screenshots/rastro-git-diff.png)
+
 ## Philosophy
 - **Filesystem first.** No project setup, imports or workspaces.
 - **Fast and native.** Swift, macOS-native UI and immediate feedback.
