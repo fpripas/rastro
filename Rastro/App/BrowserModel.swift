@@ -7,6 +7,12 @@ enum Pane: Hashable {
     case navigation, preview, inspector
 }
 
+/// How a JSON, CSV or TSV file is shown: as an outline or table, or as its text.
+enum StructuredMode: String, Hashable {
+    case structured
+    case source
+}
+
 enum MarkdownMode: String, Hashable {
     case rendered, source
 }
@@ -98,6 +104,7 @@ final class BrowserModel: FileTreeControllerDelegate {
     private(set) var revisionKind: GitRevisionRequest.Kind = .changes
     private(set) var locations: [Location] = []
     var markdownMode: MarkdownMode = .rendered
+    var structuredMode: StructuredMode = .structured
     /// Text size for Markdown, plain text and diffs; kept until the app quits.
     private(set) var textZoom: Double = 1
     var isInspectorPresented = true

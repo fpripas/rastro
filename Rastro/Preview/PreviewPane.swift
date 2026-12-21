@@ -69,10 +69,30 @@ struct PreviewContentView: View {
         case .text(let text):
             VStack(spacing: 0) {
                 PreviewHeader(url: text.url) {
-                    TruncationLabel(text: text, note: nil)
+                    StructureLabel(text: text)
+                    if text.structure?.isViewable == true {
+                        Picker("View", selection: $model.structuredMode) {
+                            Text(text.structure?.viewName ?? "").tag(StructuredMode.structured)
+                            Text("Source").tag(StructuredMode.source)
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .controlSize(.small)
+                        .fixedSize()
+                        .help("Show the file as an outline or table, or as text")
+                    }
                     TextZoomButtons(model: model)
                 }
-                TextPreviewView(preview: text, model: model)
+                switch model.structuredMode == .structured ? text.structure : nil {
+                case .json(let root)?:
+                    JSONOutlineView(id: text.id, root: root, zoom: model.textZoom, text: text.text,
+                                    registerFocusView: { model.previewFocusView = $0 })
+                case .table(let table)?:
+                    CSVTableView(id: text.id, table: table, zoom: model.textZoom,
+                                 registerFocusView: { model.previewFocusView = $0 })
+                default:
+                    TextPreviewView(preview: text, model: model)
+                }
             }
         case .image(let image):
             ImagePreviewView(preview: image, model: model)
@@ -240,6 +260,48 @@ private struct TruncationLabel: View {
             .font(.callout)
             .foregroundStyle(.secondary)
             .lineLimit(1)
+    }
+}
+
+/// Encoding, size and truncation for text; for a data file also what the structured view
+/// leaves out, or why the file couldn't be read as JSON.
+private struct StructureLabel: View {
+    let text: TextPreview
+
+    var body: some View {
+        switch text.structure {
+        case .invalidJSON(let error)?:
+            Label(error.isLimit ? String(localized: "Too large for an outline")
+                                : String(localized: "Not valid JSON at line \(error.line), column \(error.column)"),
+                  systemImage: "exclamationmark.triangle")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .help(error.message)
+        case .table(let table)? where table.isTruncated:
+            TruncationLabel(text: text, note: String(localized: "Table cut short at \(table.rows.count.formatted()) rows"))
+        case nil where text.isTruncated && PreviewLoader.isStructured(text.url):
+            TruncationLabel(text: text, note: String(localized: "Too large for the structured view"))
+        default:
+            TruncationLabel(text: text, note: nil)
+        }
+    }
+}
+
+extension TextStructure {
+    /// Whether there is an outline or table to switch to.
+    var isViewable: Bool {
+        switch self {
+        case .json, .table: true
+        case .invalidJSON: false
+        }
+    }
+
+    var viewName: String {
+        switch self {
+        case .json: String(localized: "Outline")
+        case .table, .invalidJSON: String(localized: "Table")
+        }
     }
 }
 

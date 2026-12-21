@@ -8,6 +8,8 @@ enum PreviewLoader {
         var textBytes = 2 * 1024 * 1024
         /// Larger Markdown files fall back to source view.
         var markdownRenderBytes = 1024 * 1024
+        /// Larger JSON, CSV and TSV files are shown as text only.
+        var structuredBytes = 2 * 1024 * 1024
         /// Bytes read to decide whether an unknown file is text.
         var sniffBytes = 64 * 1024
         var imageBytes: Int64 = 100 * 1024 * 1024
@@ -128,18 +130,44 @@ enum PreviewLoader {
     private static func textContent(_ data: Data, totalSize: Int64, url: URL, isMarkdown: Bool, limits: Limits) -> PreviewContent? {
         let isTruncated = Int64(data.count) < totalSize
         guard let decoded = TextDecoder.decode(data, isTruncated: isTruncated) else { return nil }
+        let structure = isMarkdown || isTruncated || data.count > limits.structuredBytes
+            ? nil : structure(of: decoded.text, url: url)
         let text = TextPreview(
             url: url,
             text: decoded.text,
             encodingName: decoded.encodingName,
             lineStarts: TextDecoder.lineStarts(of: decoded.text),
             displayedBytes: data.count,
-            totalBytes: totalSize
+            totalBytes: totalSize,
+            structure: structure
         )
         guard isMarkdown else { return .text(text) }
         let renderable = !isTruncated && data.count <= limits.markdownRenderBytes
         let document = renderable ? MarkdownDocument.parse(decoded.text, baseURL: url) : nil
         return .markdown(MarkdownPreview(source: text, document: document))
+    }
+
+    static let jsonExtensions: Set<String> = ["json", "geojson", "webmanifest", "har"]
+
+    /// Whether a file named like `url` has an outline or table view.
+    static func isStructured(_ url: URL) -> Bool {
+        let ext = url.pathExtension.lowercased()
+        return jsonExtensions.contains(ext) || ["csv", "tsv", "tab"].contains(ext)
+    }
+
+    /// The outline or table for a JSON, CSV or TSV file, by its extension.
+    static func structure(of text: String, url: URL) -> TextStructure? {
+        let ext = url.pathExtension.lowercased()
+        if jsonExtensions.contains(ext) {
+            do throws(JSONParseError) {
+                return .json(try JSONDocument.parse(text))
+            } catch {
+                return error == .cancelled ? nil : .invalidJSON(error)
+            }
+        }
+        guard let delimiter = CSVParser.delimiter(for: url, sample: text.prefix(CSVParser.sniffedByteLimit)) else { return nil }
+        let table = CSVParser.parse(text, delimiter: delimiter)
+        return Task.isCancelled ? nil : .table(table)
     }
 
     /// How many bytes of a file named like `url` a preview needs, or nil when there's no preview

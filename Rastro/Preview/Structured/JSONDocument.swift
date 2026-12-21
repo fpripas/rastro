@@ -41,6 +41,8 @@ struct JSONParseError: Error, Sendable, Equatable {
     let message: String
     let line: Int
     let column: Int
+    /// The JSON may be valid but goes past a size or nesting limit.
+    var isLimit = false
 
     /// Thrown when the surrounding task is cancelled mid-parse.
     static let cancelled = JSONParseError(message: String(localized: "Cancelled."), line: 0, column: 0)
@@ -187,7 +189,9 @@ private struct JSONByteParser {
         let id = nodeCount
         nodeCount += 1
         if nodeCount > limits.maximumNodes {
-            throw error(String(localized: "Too large for the structured view: more than \(limits.maximumNodes) values."), at: position)
+            var tooLarge = error(String(localized: "Too large for the structured view: more than \(limits.maximumNodes) values."), at: position)
+            tooLarge.isLimit = true
+            throw tooLarge
         }
         if nodeCount & 0xFFF == 0, Task.isCancelled { throw .cancelled }
 
@@ -198,7 +202,9 @@ private struct JSONByteParser {
         switch byte {
         case UInt8(ascii: "{"), UInt8(ascii: "["):
             guard stack.count < limits.maximumDepth else {
-                throw error(String(localized: "Nested deeper than \(limits.maximumDepth) levels."), at: start)
+                var tooDeep = error(String(localized: "Nested deeper than \(limits.maximumDepth) levels."), at: start)
+                tooDeep.isLimit = true
+                throw tooDeep
             }
             position += 1
             stack.append(Frame(isObject: byte == UInt8(ascii: "{"), id: id, key: key, index: index, startUTF16: startUTF16))

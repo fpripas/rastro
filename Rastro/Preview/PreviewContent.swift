@@ -8,9 +8,19 @@ struct TextPreview: Sendable, Identifiable {
     let lineStarts: [Int]
     let displayedBytes: Int
     let totalBytes: Int64
+    /// JSON or CSV parsed for the structured view; nil for other text, or a file cut short.
+    var structure: TextStructure?
 
     var isTruncated: Bool { Int64(displayedBytes) < totalBytes }
     var lineCount: Int { lineStarts.count }
+}
+
+/// What a structured view shows for a data file.
+enum TextStructure: Sendable {
+    case json(JSONNode)
+    /// The file is named as JSON but isn't valid JSON; the source is shown with the error.
+    case invalidJSON(JSONParseError)
+    case table(CSVTable)
 }
 
 struct MarkdownPreview: Sendable, Identifiable {
