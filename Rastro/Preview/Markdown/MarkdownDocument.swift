@@ -14,17 +14,19 @@ struct MarkdownDocument: Sendable {
         let state = Performance.signposter.beginInterval("Parse Markdown")
         defer { Performance.signposter.endInterval("Parse Markdown", state) }
 
-        let math = MarkdownMathExtraction.extract(source)
+        let (frontMatter, body) = MarkdownFrontMatter.split(source)
+        let leading = frontMatter.map { [MarkdownBlock.frontMatter($0)] } ?? []
+        let math = MarkdownMathExtraction.extract(String(body))
         let options = AttributedString.MarkdownParsingOptions(
             allowsExtendedAttributes: false,
             interpretedSyntax: .full,
             failurePolicy: .returnPartiallyParsedIfPossible
         )
         guard let attributed = try? AttributedString(markdown: math.source, options: options, baseURL: baseURL) else {
-            return MarkdownDocument(blocks: [.paragraph(MarkdownInline(segments: [.text(AttributedString(source))]))])
+            return MarkdownDocument(blocks: leading + [.paragraph(MarkdownInline(segments: [.text(AttributedString(body))]))])
         }
         var builder = BlockBuilder(attributed, math: math, baseURL: baseURL)
-        return MarkdownDocument(blocks: builder.build())
+        return MarkdownDocument(blocks: leading + builder.build())
     }
 }
 
@@ -43,6 +45,8 @@ indirect enum MarkdownBlock: Sendable {
     case list(ordered: Bool, items: [MarkdownListItem])
     case table(MarkdownTable)
     case thematicBreak
+    /// YAML front matter at the top of the file, shown as keys and values.
+    case frontMatter(MarkdownFrontMatter)
 }
 
 /// An image reference, from Markdown (`![alt](src)`) or HTML (`<img>`).
@@ -101,6 +105,8 @@ struct MarkdownTable: Sendable {
     var alignments: [Alignment]
     var header: [MarkdownInline]
     var rows: [[MarkdownInline]]
+    /// The first column names what each row holds, as in front matter: shaded and in bold.
+    var hasKeyColumn = false
 }
 
 /// GitHub-style heading fragments: lowercase, punctuation removed, spaces as hyphens, and `-1`,

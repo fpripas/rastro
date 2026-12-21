@@ -333,6 +333,16 @@ struct MarkdownRenderer {
         case .thematicBreak:
             let cell = MarkdownRuleCell(zoom: style.zoom)
             paragraph(attachment(cell, font: style.body), font: style.body, context: &context, before: before)
+
+        case .frontMatter(let frontMatter):
+            let rows = frontMatter.entries.map { entry in
+                [entry.key, entry.value].map { text in
+                    // Line separators keep a value's line breaks inside its cell.
+                    MarkdownInline(segments: [.text(AttributedString(text.replacingOccurrences(of: "\n", with: "\u{2028}")))])
+                }
+            }
+            table(MarkdownTable(alignments: [.leading, .leading], header: [], rows: rows, hasKeyColumn: true),
+                  context: &context, before: before)
         }
     }
 
@@ -448,7 +458,8 @@ struct MarkdownRenderer {
                 block.setWidth(padding.height, type: .absoluteValueType, for: .padding, edge: .maxY)
                 block.setWidth(1, type: .absoluteValueType, for: .border)
                 block.setBorderColor(.separatorColor)
-                if row.isHeader { block.backgroundColor = .quaternarySystemFill }
+                let isKey = table.hasKeyColumn && column == 0
+                if row.isHeader || isKey { block.backgroundColor = .quaternarySystemFill }
                 columns[column].append(block)
 
                 let paragraph = NSMutableParagraphStyle()
@@ -460,7 +471,7 @@ struct MarkdownRenderer {
                 case .trailing: .right
                 }
                 let cell = column < row.cells.count ? row.cells[column] : MarkdownInline(segments: [])
-                let font = row.isHeader ? bold : style.body
+                let font = row.isHeader || isKey ? bold : style.body
                 let content = NSMutableAttributedString(attributedString: inline(cell, font: font, color: context.color))
                 ranges[column].append(NSRange(location: text.length, length: content.length))
                 content.append(NSAttributedString(string: "\n", attributes: [.font: font]))
