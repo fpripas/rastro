@@ -60,13 +60,14 @@ Markdown:
 - Pointing-hand cursor on links; a small arrow after web and mail links.
 - Local images from Markdown and HTML `<img>` syntax, including SVG. Remote images stay blocked.
 - Heading anchors; a breadcrumb trail for links between local files, with back, no repeated crumbs, and a message when a target is missing.
+- YAML front matter shown as a key and value table.
 - Mermaid diagrams and math, drawn by bundled mermaid and KaTeX in a hidden, offline web view.
 
 Previews and actions:
 - Syntax highlighting for source files and Markdown code blocks.
 - Structured JSON (outline) and CSV/TSV (table) views with a Source toggle.
 - Reveal in Finder and Open With, as explicit actions.
-- Locations and Home buttons at the top of the navigation pane.
+- Locations and Home buttons at the top of the navigation pane, with Collapse All Folders at its end.
 
 Exit: each item works with the mouse, the keyboard and VoiceOver; unit tests cover the parsers, the link policy and the trail; the non-invasive tests still pass; SPEC, ARCHITECTURE and README describe the result; third-party code is listed with its licenses.
 

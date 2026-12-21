@@ -51,7 +51,7 @@ xcodebuild -project Rastro.xcodeproj -scheme Rastro -derivedDataPath build/Deriv
 UI tests take over the keyboard and screen for about a minute.
 
 ## Markdown
-Markdown fills the middle panel at any width, and tables wrap long cells between words. Local images show, SVG included; remote images are never downloaded. Common HTML such as `<img>`, `<br>`, links, emphasis and centered blocks is kept, and scripts are dropped. `$…$`, `$$…$$`, ` ```math ` and ` ```mermaid ` blocks are drawn by bundled copies of KaTeX and Mermaid in a hidden web view that has no network access. A formula or diagram that can't be drawn shows its source and the error. Code blocks are colored by their fence's language.
+Markdown fills the middle panel at any width, and tables wrap long cells between words. Local images show, SVG included; remote images are never downloaded. Common HTML such as `<img>`, `<br>`, links, emphasis and centered blocks is kept, and scripts are dropped. `$…$`, `$$…$$`, ` ```math ` and ` ```mermaid ` blocks are drawn by bundled copies of KaTeX and Mermaid in a hidden web view that has no network access. A formula or diagram that can't be drawn shows its source and the error. Code blocks are colored by their fence's language. Front matter at the top of a file, such as a skill's `name` and `description` between `---` lines, shows as a small table of keys and values.
 
 Links act only when clicked. Web and mail links have a small arrow after their text and open in your browser or mail app. `#heading` links scroll within the document. A link to another local file opens it in place, opens its folders in the file list and selects it there, and starts a trail of the documents you followed under the file name. The file list stays on the same folder; a document outside it, or hidden, leaves the list without a selection. Following a link to a document already in the trail goes back to it, and Back (in the trail, the toolbar or the Go menu) steps back through it. Selecting something in the file list ends the trail. If a link's file is missing, the header says so.
 
@@ -69,7 +69,7 @@ In VoiceOver, choose **Changed lines** in the rotor to move through additions an
 ## Keyboard
 Arrow and Return shortcuts apply while the file list has focus.
 
-**File → New Window** opens another browser with its own selection and history. Rastro opens new windows at the last folder you navigated to when it can restore it, and opens Locations otherwise. Choose **View → Collapse All Folders** to fold the left pane's tree within the current folder.
+**File → New Window** opens another browser with its own selection and history. Rastro opens new windows at the last folder you navigated to when it can restore it, and opens Locations otherwise. Choose **View → Collapse All Folders**, or click the collapse icon at the top right of the left pane, to fold its tree within the current folder.
 
 | Shortcut | Action |
 | --- | --- |
