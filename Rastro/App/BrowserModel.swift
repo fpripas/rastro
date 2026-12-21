@@ -7,6 +7,12 @@ enum Pane: Hashable {
     case navigation, preview, inspector
 }
 
+/// The two places the navigation bar always offers.
+enum ScopeShortcut: Hashable {
+    case locations
+    case home
+}
+
 /// How a JSON, CSV or TSV file is shown: as an outline or table, or as its text.
 enum StructuredMode: String, Hashable {
     case structured
@@ -273,6 +279,14 @@ final class BrowserModel: FileTreeControllerDelegate {
     }
 
     func goHome() { navigate(to: .folder(homeURL)) }
+
+    /// Which button of the navigation bar matches where the window is, if any.
+    var currentShortcut: ScopeShortcut? {
+        switch scope {
+        case .locations: .locations
+        case .folder(let url): url.pathKey == homeURL.pathKey ? .home : nil
+        }
+    }
 
     func goToLocations() { navigate(to: .locations) }
 

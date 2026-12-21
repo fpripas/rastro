@@ -137,3 +137,20 @@ struct BrowserModelNavigationTests {
         defaults.removePersistentDomain(forName: suiteName)
     }
 }
+
+@MainActor
+struct NavigationBarTests {
+    @Test func theCurrentPlaceIsMarked() throws {
+        let dir = try TemporaryDirectory()
+        _ = try dir.file("sub/a.txt", "a")
+        let model = BrowserModel(defaults: UserDefaults(suiteName: "RastroTests.\(UUID().uuidString)")!, homeURL: dir.url,
+                                 initialScope: .locations, discoversLocations: false)
+        #expect(model.currentShortcut == .locations)
+        model.goHome()
+        #expect(model.currentShortcut == .home)
+        model.navigate(to: .folder(dir.url.appending(path: "sub")))
+        #expect(model.currentShortcut == nil)
+        model.goBack()
+        #expect(model.currentShortcut == .home, "Home stays marked when going back to it")
+    }
+}
