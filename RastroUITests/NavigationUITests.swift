@@ -149,6 +149,40 @@ final class NavigationUITests: XCTestCase {
         XCTAssertTrue((app.textViews.firstMatch.value as? String ?? "").contains("print(\"hello\")"))
     }
 
+    func testNewWindowHasIndependentNavigationAndReceivesCommands() throws {
+        launch()
+        let initialTitle = dir.url.lastPathComponent
+        app.typeKey("n", modifierFlags: .command)
+        let twoWindows = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in self.app.windows.count == 2 }, object: app)
+        wait(for: [twoWindows], timeout: 5)
+
+        app.typeKey("g", modifierFlags: [.command, .shift])
+        let field = app.sheets.textFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        enter("src\r", into: field)
+        let sourceWindow = app.windows["src"]
+        XCTAssertTrue(sourceWindow.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.windows[initialTitle].exists)
+
+        app.typeKey("w", modifierFlags: .command)
+        XCTAssertTrue(sourceWindow.waitForNonExistence(timeout: 5))
+        assertFolder(initialTitle)
+        XCTAssertTrue(item("README.md").exists)
+    }
+
+    func testViewMenuCollapsesAllFolders() throws {
+        launch()
+        typeSelect("docs")
+        app.typeKey(.rightArrow, modifierFlags: [])
+        XCTAssertTrue(item("guide.md").waitForExistence(timeout: 5))
+
+        app.menuBars.menuBarItems["View"].click()
+        app.menuBars.menuItems["Collapse All Folders"].click()
+        XCTAssertTrue(item("guide.md").waitForNonExistence(timeout: 5))
+        XCTAssertTrue(item("docs").exists)
+        assertFolder(dir.url.lastPathComponent)
+    }
+
     /// SPEC.md MVP acceptance: browsing leaves contents, paths and metadata unchanged and creates nothing.
     func testBrowsingTheFixtureChangesNothingOnDisk() throws {
         let before = try FilesystemSnapshot.capture(dir.url)

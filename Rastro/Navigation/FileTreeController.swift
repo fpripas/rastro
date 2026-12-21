@@ -90,6 +90,27 @@ final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineView
         return result
     }
 
+    /// Collapses the outline within the current scope and keeps selection on a visible ancestor.
+    func collapseAllFolders() {
+        pendingExpansion.removeAll()
+        let selected = outlineView.item(atRow: outlineView.selectedRow) as? FileNode
+        let visibleSelection = selected?.ancestors.last { $0.parent === root } ?? selected
+        let topLevel = root.children ?? []
+        withSuppressedSelectionCallbacks {
+            for child in topLevel where child.isExpandable {
+                outlineView.collapseItem(child, collapseChildren: true)
+            }
+            if let visibleSelection { select(visibleSelection, notify: false) }
+        }
+        // AppKit may remember expansion for descendants that are currently hidden.
+        var folders = topLevel.filter(\.isExpandable)
+        while let folder = folders.popLast() {
+            folder.isExpanded = false
+            folders.append(contentsOf: (folder.children ?? []).filter(\.isExpandable))
+        }
+        if selected !== visibleSelection { delegate?.fileTree(self, didSelect: selectedURL) }
+    }
+
     func setLocations(_ newLocations: [Location]) {
         locations = newLocations
         guard case .locations = scope else { return }

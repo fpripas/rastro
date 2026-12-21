@@ -1,76 +1,84 @@
 import SwiftUI
 
+extension FocusedValues {
+    @Entry var browserModel: BrowserModel?
+}
+
 struct RastroCommands: Commands {
-    let model: BrowserModel
+    @FocusedValue(\.browserModel) private var model
 
     var body: some Commands {
-        // One window, no documents.
-        CommandGroup(replacing: .newItem) {}
-
         CommandGroup(after: .pasteboard) {
             Divider()
-            Button("Copy Absolute Path") { model.copyAbsolutePath() }
+            Button("Copy Absolute Path") { model?.copyAbsolutePath() }
                 .keyboardShortcut("c", modifiers: [.command, .shift])
-                .disabled(!model.canCopyPath)
-            Button("Copy Git-Relative Path") { model.copyGitRelativePath() }
+                .disabled(model?.canCopyPath != true)
+            Button("Copy Git-Relative Path") { model?.copyGitRelativePath() }
                 .keyboardShortcut("c", modifiers: [.command, .option])
-                .disabled(!model.canCopyGitRelativePath)
+                .disabled(model?.canCopyGitRelativePath != true)
         }
 
         CommandGroup(after: .toolbar) {
-            Button(model.isStatusBarVisible ? "Hide Status Bar" : "Show Status Bar") { model.isStatusBarVisible.toggle() }
+            Button(model?.isStatusBarVisible == true ? "Hide Status Bar" : "Show Status Bar") { model?.isStatusBarVisible.toggle() }
                 .keyboardShortcut("/", modifiers: .command)
+                .disabled(model == nil)
             Divider()
-            Button("Zoom In") { model.zoom(.zoomIn) }
+            Button("Zoom In") { model?.zoom(.zoomIn) }
                 .keyboardShortcut("+", modifiers: .command)
-                .disabled(!model.canZoom(.zoomIn))
-            Button("Zoom Out") { model.zoom(.zoomOut) }
+                .disabled(model?.canZoom(.zoomIn) != true)
+            Button("Zoom Out") { model?.zoom(.zoomOut) }
                 .keyboardShortcut("-", modifiers: .command)
-                .disabled(!model.canZoom(.zoomOut))
-            Button("Actual Size") { model.zoom(.actualSize) }
+                .disabled(model?.canZoom(.zoomOut) != true)
+            Button("Actual Size") { model?.zoom(.actualSize) }
                 .keyboardShortcut("0", modifiers: .command)
-                .disabled(!model.canZoom(.actualSize))
+                .disabled(model?.canZoom(.actualSize) != true)
         }
 
         CommandGroup(after: .sidebar) {
             Toggle("Show Hidden Files", isOn: Binding(
-                get: { model.showHiddenFiles },
-                set: { model.showHiddenFiles = $0 }
+                get: { model?.showHiddenFiles == true },
+                set: { model?.showHiddenFiles = $0 }
             ))
             .keyboardShortcut(".", modifiers: [.command, .shift])
+            .disabled(model == nil)
+            Button("Collapse All Folders") { model?.tree.collapseAllFolders() }
+                .disabled(model == nil)
             Divider()
-            Button("Focus Navigation") { model.focus(.navigation) }
+            Button("Focus Navigation") { model?.focus(.navigation) }
                 .keyboardShortcut("1", modifiers: .command)
-            Button("Focus Preview") { model.focus(.preview) }
+                .disabled(model == nil)
+            Button("Focus Preview") { model?.focus(.preview) }
                 .keyboardShortcut("2", modifiers: .command)
-            Button("Focus Inspector") { model.focus(.inspector) }
+                .disabled(model == nil)
+            Button("Focus Inspector") { model?.focus(.inspector) }
                 .keyboardShortcut("3", modifiers: .command)
+                .disabled(model == nil)
             Divider()
-            Button("Show Local Changes") { model.showLocalChanges() }
-                .disabled(!model.canShowLocalChanges)
-            Button("Back to Working Copy") { model.showWorkingCopy() }
-                .disabled(!model.isShowingRevision)
+            Button("Show Local Changes") { model?.showLocalChanges() }
+                .disabled(model?.canShowLocalChanges != true)
+            Button("Back to Working Copy") { model?.showWorkingCopy() }
+                .disabled(model?.isShowingRevision != true)
             Divider()
         }
 
         // ⌘←, ⌘→ and ⌘↑ are handled by the file list itself, so they keep their text meaning elsewhere.
         CommandMenu("Go") {
-            Button("Back") { model.goBack() }
-                .disabled(!model.canGoBack || model.isGoToFolderPresented)
-            Button("Forward") { model.goForward() }
-                .disabled(!model.canGoForward || model.isGoToFolderPresented)
-            Button("Enclosing Folder") { model.goToParent() }
-                .disabled(!model.canGoToParent || model.isGoToFolderPresented)
+            Button("Back") { model?.goBack() }
+                .disabled(model?.canGoBack != true || model?.isGoToFolderPresented == true)
+            Button("Forward") { model?.goForward() }
+                .disabled(model?.canGoForward != true || model?.isGoToFolderPresented == true)
+            Button("Enclosing Folder") { model?.goToParent() }
+                .disabled(model?.canGoToParent != true || model?.isGoToFolderPresented == true)
             Divider()
-            Button("Home") { model.goHome() }
+            Button("Home") { model?.goHome() }
                 .keyboardShortcut("h", modifiers: [.command, .shift])
-                .disabled(model.isGoToFolderPresented)
-            Button("Locations") { model.goToLocations() }
-                .disabled(model.isGoToFolderPresented)
+                .disabled(model?.isGoToFolderPresented != false)
+            Button("Locations") { model?.goToLocations() }
+                .disabled(model?.isGoToFolderPresented != false)
             Divider()
-            Button("Go to Folder…") { model.isGoToFolderPresented = true }
+            Button("Go to Folder…") { model?.isGoToFolderPresented = true }
                 .keyboardShortcut("g", modifiers: [.command, .shift])
-                .disabled(model.isGoToFolderPresented)
+                .disabled(model?.isGoToFolderPresented != false)
         }
     }
 }

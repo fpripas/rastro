@@ -12,7 +12,7 @@ Native Swift, SwiftUI for window composition and AppKit where necessary for perf
 - Inspector: path actions and per-file Git history. A status bar under the preview and inspector carries file metadata and Git branch/status, with repository details in a popover.
 - Git: RepositoryResolver, GitRunner, StatusService, HistoryService and historical-content reader. No UI calls directly into Git.
 - Observation: watch the selected file/current expanded directories as needed; coalesce changes. Use appropriate filesystem event APIs and reload after rename/deletion or external repository changes.
-- Preferences: app-owned UserDefaults for window layout and optional last location; no per-directory persisted state or mandatory cache.
+- Preferences: app-owned UserDefaults stores the last folder path and display preferences.
 
 Suggested source layout: Rastro/App, Rastro/Navigation, Rastro/Preview, Rastro/Inspector, Rastro/Git, Rastro/Infrastructure, RastroTests and RastroUITests. Names are illustrative, not a mandate for premature abstraction.
 
@@ -44,6 +44,8 @@ Measure cold/warm launch, directory listing latency, selection-to-preview latenc
 ## Implementation notes (M0–M1)
 **Project.** `Rastro.xcodeproj` uses folder-synchronized groups: files added under `Rastro/`, `RastroTests/`, `RastroUITests/` or `TestSupport/` join their target automatically. `TestSupport/` (fixture factory, temporary directories, filesystem snapshots) is compiled into both test targets. Swift 6 language mode with strict concurrency; UI types are `@MainActor` and blocking I/O runs in detached tasks. Unit tests use Swift Testing; performance tests use XCTest `measure`.
 
+**Windows.** A SwiftUI `WindowGroup` creates a `BrowserModel` per window and exposes it to commands through a focused scene value. Startup checks the remembered folder off the main actor with cloud-file materialization disabled. A missing, unreadable, nonlocal or package path falls back to Locations. Navigation updates the shared preference when it enters a folder, including through Back and Forward.
+
 **Signing and sandbox.** Development builds are ad-hoc signed with the hardened runtime and are not sandboxed, because a file browser must read folders the user did not pick in an open panel. macOS privacy prompts (Desktop, Documents, Downloads, removable and network volumes) still apply, and Rastro never asks for Full Disk Access. The sandbox decision stays with distribution (M3).
 
 **Navigation.** The tree is an AppKit `NSOutlineView` hosted in SwiftUI (`FileTreeController`), for type-select, large folders and exact keyboard behavior. Children load off the main actor only when a folder expands, with a loading row after 250 ms. Updates are diffed so expansion, selection and scroll survive refreshes. Child URLs keep the path as browsed: Foundation reports children under the resolved folder (`/tmp` becomes `/private/tmp`, a symlinked folder becomes its target), so `DirectoryReader` lists the resolved folder and re-roots each name. Paths are normalized lexically; `URL.standardizedFileURL` is avoided because it drops `/private` only when the shortened path exists. Symlinked folders expand; a link that resolves to one of its ancestors is shown as a loop instead of recursing. Packages are leaves. Hidden items use `isHiddenKey` (dot files and the hidden flag).
@@ -69,7 +71,7 @@ Markdown links act only on click: http, https and mailto open in the default app
 
 **Instrumentation.** `os_signpost` intervals named List Directory, Load Preview and Parse Markdown appear under Points of Interest in Instruments. `PerformanceTests` baselines on an Apple M6 (Mac18,2, 16 GB): listing 5,000 entries takes 0.05 s, loading a 1 MB text preview 0.008 s, and parsing 200 KB of Markdown 0.13 s. These are measurements, not targets.
 
-**Testing hook.** The `RASTRO_START_PATH` environment variable opens a folder at launch; UI tests use it to point the app at a generated fixture.
+**Testing hook.** `RASTRO_START_PATH` overrides the remembered folder for launches and new windows. An empty override opens Locations. Windows using the override skip updates to the remembered folder preference.
 
 ## Implementation notes (M2)
 **Finding Git.** `GitLocator` looks once, on first use, at fixed absolute paths: the active developer directory (read from the `/var/db/xcode_select_link` symlink, no tool runs), the Command Line Tools, Xcode, then Homebrew. It never runs `/usr/bin/git` or `xcrun`, which on a Mac without developer tools open an install dialog. It runs only `git --version` and needs 2.31 or later. Without Git, the inspector says so only for items inside a folder that has a `.git` entry; elsewhere nothing changes.

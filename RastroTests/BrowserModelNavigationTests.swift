@@ -55,6 +55,51 @@ struct BrowserModelNavigationTests {
         #expect(model.title == "someone")
     }
 
+    @Test func remembersTheLastFolderAcrossWindowsAndHistory() async throws {
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let dir = try TemporaryDirectory()
+        let first = try dir.directory("First folder")
+        let second = try dir.directory("Second folder")
+        let link = try dir.symlink("Folder link", to: "Second folder")
+        let model = makeModel()
+        #expect(await StartupOptions.initialScope(defaults: defaults) == .locations)
+        model.navigate(to: .folder(first))
+        model.navigate(to: .folder(second))
+        #expect(await StartupOptions.initialScope(defaults: defaults) == .folder(second))
+        model.goBack()
+        let restored = await StartupOptions.initialScope(defaults: defaults)
+        let otherWindow = makeModel(scope: restored)
+        #expect(otherWindow.scope == .folder(first))
+        #expect(!otherWindow.canGoBack)
+        otherWindow.goToLocations()
+        #expect(model.scope == .folder(first))
+        #expect(await StartupOptions.initialScope(defaults: defaults) == .folder(first))
+        model.goForward()
+        #expect(await StartupOptions.initialScope(defaults: defaults) == .folder(second))
+        model.navigate(to: .folder(link))
+        #expect(await StartupOptions.initialScope(defaults: defaults) == .folder(link))
+    }
+
+    @Test func startupFallsBackForMissingOrUnreadableFoldersAndHonorsOverrides() async throws {
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let dir = try TemporaryDirectory()
+        let locked = try dir.directory("locked")
+        try dir.setPermissions("locked", 0o000)
+        defaults.set(locked.pathKey, forKey: StartupOptions.lastFolderPathKey)
+        #expect(await StartupOptions.initialScope(defaults: defaults) == .locations)
+        defaults.set(dir.url.appending(path: "missing").pathKey, forKey: StartupOptions.lastFolderPathKey)
+        #expect(await StartupOptions.initialScope(defaults: defaults) == .locations)
+        let file = try dir.file("notes.txt", "Test fixture")
+        defaults.set(file.pathKey, forKey: StartupOptions.lastFolderPathKey)
+        #expect(await StartupOptions.initialScope(defaults: defaults) == .locations)
+        let startup = await StartupOptions.initialScope(startPath: dir.url.pathKey, defaults: defaults)
+        #expect(startup == .folder(dir.url))
+        let model = BrowserModel(defaults: defaults, initialScope: startup, remembersFolder: false, discoversLocations: false)
+        model.navigate(to: .folder(dir.url))
+        #expect(defaults.string(forKey: StartupOptions.lastFolderPathKey) == file.pathKey)
+        #expect(await StartupOptions.initialScope(startPath: "", defaults: defaults) == .locations)
+    }
+
     @Test func statusBarIsShownUntilHiddenAndRemembered() {
         let model = makeModel()
         #expect(model.isStatusBarVisible)

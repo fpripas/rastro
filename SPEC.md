@@ -6,11 +6,13 @@ Status: proposed v0.1, documentation only.
 Rastro is a fast, native, Git-aware macOS file explorer for reading local files and understanding their history. The filesystem is the workspace. Browsing must never intentionally modify visited files, directories, or Git repositories.
 
 ## Experience
-One window, three resizable areas; the preview receives most of the width. Initial layout target: 240 pt navigation, flexible preview, 280 pt inspector. Allow both side panels to collapse. A status bar under the preview and inspector, which can be hidden, shows the selection's kind, size where meaningful, created and modified times, and its Git branch and status. Support system light/dark appearance, accessibility labels, VoiceOver, keyboard focus, and scalable text.
+Each window has three resizable areas, with most of the width going to the preview. Initial layout target: 240 pt navigation, flexible preview, 280 pt inspector. Allow both side panels to collapse. A status bar under the preview and inspector, which can be hidden, shows the selection's kind, size where meaningful, created and modified times, and its Git branch and status. Support system light/dark appearance, accessibility labels, VoiceOver, keyboard focus, and scalable text. File → New Window opens a browser with its own navigation, selection, and preview. Menu commands act on the focused window.
 
 ### Left — navigation
 - Start from Locations on first launch: Home, Macintosh HD, Desktop, Documents, Downloads, iCloud Drive if available, and mounted volumes. Discover actual URLs; never assume a username, disk label, or cloud provider path.
+- Reopen the last folder navigated to on launch and in new windows when it is a readable local folder. Otherwise start at Locations. Keep the folder path in app preferences.
 - One simple hierarchy, not separate project/workspace management. A location expands into filesystem folders. Lazy-load only expanded directories; select any file to preview it. Double-click or Return on a folder enters it; left/right expand/collapse; up/down traverse visible rows. Parent, back, forward and go-to-path actions work independently of the tree.
+- View → Collapse All Folders folds the current tree. If the selected item becomes hidden, select its visible top-level ancestor.
 - Sort folders first, then names using locale-aware ordering. Preserve expansion, selection and scroll position when possible. Hidden files are off by default; toggle with Cmd+Shift+. Treat packages as single items by default. Handle symlinks without recursive cycles.
 - Visually identify Git roots (including worktrees with a .git file) using an accent and a non-color-only indicator; distinguish ordinary folders. File status indicators are optional secondary detail, not noise.
 - Type to select visible items. No mandatory whole-disk scan, index, imported vault, favorites manager, configuration file or setup wizard.
@@ -36,6 +38,7 @@ One window, three resizable areas; the preview receives most of the width. Initi
 ## Keyboard contract
 | Shortcut | Action |
 | --- | --- |
+| Cmd+N | New window |
 | Up / Down | Previous / next visible row |
 | Right / Left | Expand / collapse or select parent |
 | Return | Enter folder / focus file preview |

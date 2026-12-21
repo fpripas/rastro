@@ -68,6 +68,30 @@ struct FileTreeControllerTests {
         #expect(try requireNode("nested").children == nil)
     }
 
+    @Test func collapseAllKeepsScopeAndMovesSelectionToTheVisibleAncestor() async throws {
+        await open()
+        let docs = try requireNode("docs")
+        let source = try requireNode("src")
+        tree.outlineView.expandItem(docs)
+        tree.outlineView.expandItem(source)
+        #expect(await waitUntil { names.contains("nested") && names.contains("main.swift") })
+        let nested = try requireNode("nested")
+        tree.outlineView.expandItem(nested)
+        #expect(await waitUntil { names.contains("deep") })
+        tree.select(try requireNode("deep").item.url)
+
+        tree.collapseAllFolders()
+
+        #expect(tree.scope == .folder(dir.url))
+        #expect(tree.expandedURLs().isEmpty)
+        #expect(tree.selectedURL?.pathKey == docs.item.url.pathKey)
+        #expect(spy.selections.last??.pathKey == docs.item.url.pathKey)
+        #expect(!names.contains("main.swift") && !names.contains("deep"))
+        tree.outlineView.expandItem(docs)
+        #expect(names.contains("nested"))
+        #expect(!names.contains("deep"), "Reopening a parent keeps its descendants collapsed")
+    }
+
     @Test(arguments: [true, false])
     func leavingAFolderCancelsItsReader(changeScope: Bool) async throws {
         let docs = dir.url.appending(path: "docs")
