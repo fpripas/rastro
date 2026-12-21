@@ -18,9 +18,11 @@ Rastro is designed for developers, founders, knowledge-base users and anyone exp
 
 ## Screenshots
 
-![Rastro browsing a sample folder with a rendered Markdown guide and file history](docs/screenshots/rastro-markdown.png)
+![Rastro rendering a Mermaid flowchart with two coastal routes in a Markdown preview](docs/screenshots/v0.2.0/mermaid.png)
 
-![Rastro showing additions and deletions from a selected Git commit alongside the file history](docs/screenshots/rastro-git-diff.png)
+![Rastro showing a three-document Markdown breadcrumb trail above the rendered shore checklist](docs/screenshots/v0.2.0/markdown-navigation.png)
+
+![Rastro displaying coastal survey observations as a CSV table with numbered rows and column headers](docs/screenshots/v0.2.0/csv-preview.png)
 
 ## Philosophy
 - **Filesystem first.** No project setup, imports or workspaces.
