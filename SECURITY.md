@@ -3,7 +3,7 @@
 Rastro reads files and Git repositories that may come from anyone, so it treats all file and repository content as untrusted. Reports that help keep that promise are very welcome.
 
 ## Supported versions
-Rastro has no packaged release yet. Security fixes land on the `main` branch. Once releases exist, fixes will target the latest release.
+Security fixes land on the `main` branch and target the latest published version. [GitHub Releases](https://github.com/fpripas/rastro/releases/latest)
 
 ## Reporting a vulnerability
 Please do not open a public issue, pull request or discussion for a security problem.
@@ -12,7 +12,7 @@ Report it privately through GitHub: go to the repository's **Security** tab and 
 
 Include as much of the following as you can:
 - What the problem is and what an attacker could achieve.
-- The Rastro commit you tested and your macOS version.
+- Your Rastro release version or source commit and your macOS version.
 - Steps to reproduce, ideally with a minimal file or repository that triggers it.
 - Any suggested fix or mitigation.
 

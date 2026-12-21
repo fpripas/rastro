@@ -13,7 +13,7 @@ Rastro has a deliberately small scope. Contributions that keep it simple, fast a
 Do not report security vulnerabilities in public issues. See [SECURITY.md](SECURITY.md).
 
 ## Reporting bugs and requesting features
-Use the issue forms on GitHub. For bugs, include your macOS version, the Rastro commit you built, the steps to reproduce and what you expected to happen. If a bug involves a specific file, describe its type and size, or attach a minimal sample that contains nothing private.
+Use the issue forms on GitHub. For bugs, include your macOS version, your Rastro release version or source commit, the steps to reproduce and what you expected to happen. If a bug involves a specific file, describe its type and size, or attach a minimal sample that contains nothing private.
 
 Feature requests should explain the problem first, then the proposed solution. Requests that would add editing, Git writes, background indexing, accounts, telemetry, cloud sync or other items listed as out of scope will be closed unless the maintainer has agreed to revisit them.
 

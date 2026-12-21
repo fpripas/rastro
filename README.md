@@ -4,7 +4,9 @@
 
 A fast, native, open-source macOS file explorer with rich previews and Git awareness. No workspaces. No clutter. Just your files.
 
-> **Status:** milestones M0, M1 and M2 are implemented: browsing, previews and Git context (repository roots in the file list; branch and status in the status bar, with upstream and remotes a click away; per-file history in the inspector; committed versions and diffs in the middle panel). Rastro builds from source; there is no packaged release.
+## Install
+
+Download the free macOS ZIP from [GitHub Releases](https://github.com/fpripas/rastro/releases/latest), unzip it, and move `Rastro.app` to Applications. The download is signed and notarized. It supports macOS 14 or later on Apple silicon and Intel Macs. Each release includes a SHA-256 checksum alongside the ZIP.
 
 ## Navigate. Preview. Understand.
 

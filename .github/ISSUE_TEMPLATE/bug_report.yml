@@ -35,10 +35,10 @@ body:
       label: Files involved
       description: If the bug depends on a specific file or repository, describe its type, size and anything unusual about it. Attach a minimal sample only if it contains nothing private.
   - type: input
-    id: commit
+    id: rastro_version
     attributes:
-      label: Rastro commit
-      description: Output of `git rev-parse --short HEAD` in your Rastro checkout.
+      label: Rastro version or commit
+      description: Enter the GitHub release version or, for a source build, the output of `git rev-parse --short HEAD`.
     validations:
       required: true
   - type: input
