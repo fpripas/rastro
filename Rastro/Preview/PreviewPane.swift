@@ -24,6 +24,7 @@ struct PreviewPane: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(nsColor: .textBackgroundColor))
+        .environment(model)
     }
 }
 
@@ -35,10 +36,12 @@ struct PreviewContentView: View {
     var body: some View {
         switch content {
         case .directory(let summary):
-            DirectorySummaryView(summary: summary, isScope: summary.url.pathKey == model.scope.folderURL?.pathKey)
-                .focusable()
-                .focusEffectDisabled()
-                .focused(focusedPane, equals: .preview)
+            TrailHeaderIfNeeded(url: summary.url, model: model) {
+                DirectorySummaryView(summary: summary, isScope: summary.url.pathKey == model.scope.folderURL?.pathKey)
+                    .focusable()
+                    .focusEffectDisabled()
+                    .focused(focusedPane, equals: .preview)
+            }
         case .markdown(let markdown):
             VStack(spacing: 0) {
                 PreviewHeader(url: markdown.source.url) {
@@ -58,10 +61,7 @@ struct PreviewContentView: View {
                     TextZoomButtons(model: model)
                 }
                 if let document = markdown.document, model.markdownMode == .rendered {
-                    MarkdownView(document: document, model: model)
-                        .focusable()
-                        .focusEffectDisabled()
-                        .focused(focusedPane, equals: .preview)
+                    MarkdownView(document: document, url: markdown.source.url, model: model)
                 } else {
                     TextPreviewView(preview: markdown.source, model: model)
                 }
@@ -79,18 +79,22 @@ struct PreviewContentView: View {
         case .pdf(let pdf):
             PDFPreviewView(preview: pdf, model: model)
         case .unavailable(let unavailable):
-            UnavailablePreviewView(preview: unavailable)
-                .focusable()
-                .focusEffectDisabled()
-                .focused(focusedPane, equals: .preview)
+            TrailHeaderIfNeeded(url: content.url, model: model) {
+                UnavailablePreviewView(preview: unavailable)
+                    .focusable()
+                    .focusEffectDisabled()
+                    .focused(focusedPane, equals: .preview)
+            }
         }
     }
 }
 
-/// File name on the left, context-specific details and controls on the right.
+/// File name on the left, context-specific details and controls on the right. Below it, the
+/// document trail while one is shown, and any problem with the last link followed.
 struct PreviewHeader<Trailing: View>: View {
     let url: URL
     @ViewBuilder var trailing: Trailing
+    @Environment(BrowserModel.self) private var model: BrowserModel?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -106,8 +110,120 @@ struct PreviewHeader<Trailing: View>: View {
             .padding(.horizontal, 12)
             .frame(height: 34)
             Divider()
+            if let model {
+                DocumentTrailBar(model: model)
+                LinkMessageBar(model: model)
+            }
         }
         .background(.bar)
+    }
+}
+
+/// Puts a header over previews that have none, so the trail stays visible when a link leads to
+/// a folder summary or a file that can't be previewed.
+private struct TrailHeaderIfNeeded<Content: View>: View {
+    let url: URL
+    let model: BrowserModel
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        if model.trailItems.isEmpty {
+            content
+        } else {
+            VStack(spacing: 0) {
+                PreviewHeader(url: url) { EmptyView() }
+                content.frame(maxHeight: .infinity)
+            }
+        }
+    }
+}
+
+/// The documents opened by following links, oldest first. Earlier ones can be clicked to go back
+/// to them; the last is the one shown.
+struct DocumentTrailBar: View {
+    let model: BrowserModel
+
+    var body: some View {
+        let items = model.trailItems
+        if !items.isEmpty {
+            let names = Self.names(for: items)
+            HStack(spacing: 6) {
+                Image(systemName: "link")
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 4) {
+                        ForEach(Array(items.enumerated()), id: \.offset) { index, url in
+                            if index > 0 {
+                                Image(systemName: "chevron.right")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(.tertiary)
+                                    .accessibilityHidden(true)
+                            }
+                            if index == items.count - 1 {
+                                Text(names[index])
+                                    .fontWeight(.semibold)
+                                    .help(PathFormatting.absolutePath(of: url))
+                                    .accessibilityAddTraits(.isSelected)
+                            } else {
+                                Button(names[index]) { model.goToTrailItem(index) }
+                                    .buttonStyle(.link)
+                                    .help(String(localized: "Go back to \(PathFormatting.absolutePath(of: url))"))
+                            }
+                        }
+                    }
+                    .lineLimit(1)
+                }
+                .defaultScrollAnchor(.trailing)
+            }
+            .font(.callout)
+            .padding(.horizontal, 12)
+            .frame(height: 26)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(Text("Document trail"))
+            Divider()
+        }
+    }
+
+    /// File names, with the folder added where two documents share a name.
+    static func names(for items: [URL]) -> [String] {
+        let counts = Dictionary(grouping: items, by: \.lastPathComponent).mapValues(\.count)
+        return items.map { url in
+            guard counts[url.lastPathComponent, default: 0] > 1 else { return url.lastPathComponent }
+            return url.deletingLastPathComponent().lastPathComponent + "/" + url.lastPathComponent
+        }
+    }
+}
+
+/// A one-line problem with the last link followed, such as a missing file.
+struct LinkMessageBar: View {
+    let model: BrowserModel
+
+    var body: some View {
+        if let message = model.linkMessage {
+            HStack(spacing: 6) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .symbolRenderingMode(.multicolor)
+                    .accessibilityHidden(true)
+                Text(message)
+                    .lineLimit(2)
+                    .textSelection(.enabled)
+                Spacer(minLength: 8)
+                Button {
+                    model.dismissLinkMessage()
+                } label: {
+                    Image(systemName: "xmark")
+                }
+                .buttonStyle(.borderless)
+                .help("Dismiss")
+                .accessibilityLabel(Text("Dismiss"))
+            }
+            .font(.callout)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 5)
+            .accessibilityElement(children: .combine)
+            Divider()
+        }
     }
 }
 
@@ -187,26 +303,6 @@ struct UnavailablePreviewView: View {
                     Text(details.joined(separator: " · ")).foregroundStyle(.tertiary)
                 }
             }
-        }
-    }
-}
-
-/// Links in previews open only on an explicit click: web and mail links in the default app,
-/// local files inside Rastro. Other schemes are ignored.
-@MainActor
-enum LinkPolicy {
-    static func open(_ url: URL, model: BrowserModel) -> OpenURLAction.Result {
-        switch url.scheme?.lowercased() {
-        case "http", "https", "mailto":
-            NSWorkspace.shared.open(url)
-            return .handled
-        case "file":
-            var components = URLComponents(url: url, resolvingAgainstBaseURL: true)
-            components?.fragment = nil
-            if let local = components?.url { model.reveal(local) }
-            return .handled
-        default:
-            return .discarded
         }
     }
 }

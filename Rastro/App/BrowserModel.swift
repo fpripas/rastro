@@ -75,8 +75,15 @@ final class BrowserModel: FileTreeControllerDelegate {
 
     private(set) var scope: Scope
     private(set) var selection: URL?
-    private(set) var canGoBack = false
-    private(set) var canGoForward = false
+    private(set) var historyCanGoBack = false
+    private(set) var historyCanGoForward = false
+    /// Documents opened by following links from Markdown. While it is active, the preview,
+    /// inspector and file watching follow its last document and the file list keeps its selection.
+    private(set) var trail: DocumentTrail?
+    /// A problem with the last link followed, shown under the preview's header until dismissed.
+    private(set) var linkMessage: String?
+    /// A heading to scroll to once its document is shown.
+    private(set) var anchorRequest: AnchorRequest?
     private(set) var preview: PreviewState = .empty
     private(set) var metadata: FileMetadata?
     /// Git context for `gitTarget`. It may briefly describe the previous selection while Git runs,
@@ -142,6 +149,7 @@ final class BrowserModel: FileTreeControllerDelegate {
     @ObservationIgnored private var fileChangeTask: Task<Void, Never>?
     @ObservationIgnored private var volumeObserver: AnyCancellable?
     @ObservationIgnored private var focusCounter = 0
+    @ObservationIgnored private var anchorCounter = 0
 
     init(
         defaults: UserDefaults = .standard,
@@ -197,8 +205,22 @@ final class BrowserModel: FileTreeControllerDelegate {
         }
     }
 
-    /// What the preview and inspector describe: the selection, or the current folder.
-    var target: URL? { selection ?? scope.folderURL }
+    /// What the preview and inspector describe: the document trail's current document, the
+    /// selection, or the current folder.
+    var target: URL? {
+        if let trail, trail.isActive { return trail.current }
+        return selection ?? scope.folderURL
+    }
+
+    /// Back and Forward step through the document trail before the folder history.
+    var canGoBack: Bool { trail?.canGoBack == true || historyCanGoBack }
+    var canGoForward: Bool { trail?.canGoForward == true || historyCanGoForward }
+
+    /// The documents in the trail, oldest first; empty when no trail is shown.
+    var trailItems: [URL] {
+        guard let trail, trail.isActive else { return [] }
+        return trail.items
+    }
 
     // MARK: Navigation
 
@@ -211,11 +233,23 @@ final class BrowserModel: FileTreeControllerDelegate {
     }
 
     func goBack() {
+        if var trail, trail.canGoBack {
+            trail.goBack()
+            showTrail(trail)
+            return
+        }
+        trail = nil
         saveCurrentEntry()
         if let entry = history.goBack() { apply(entry) }
     }
 
     func goForward() {
+        if var trail, trail.canGoForward {
+            trail.goForward()
+            showTrail(trail)
+            return
+        }
+        trail = nil
         saveCurrentEntry()
         if let entry = history.goForward() { apply(entry) }
     }
@@ -254,16 +288,78 @@ final class BrowserModel: FileTreeControllerDelegate {
         return nil
     }
 
-    /// Follows a link clicked in a Markdown preview to a local file or folder.
-    func reveal(_ url: URL) {
-        Task { _ = await goTo(path: PathFormatting.absolutePath(of: url)) }
-    }
-
     func select(_ url: URL?) {
-        guard url?.pathKey != selection?.pathKey else { return }
+        let wasFollowingTrail = endTrail()
+        guard url?.pathKey != selection?.pathKey || wasFollowingTrail else { return }
         selection = url
         tree.select(url)
         refreshTarget(resetContent: true)
+    }
+
+    // MARK: Links and the document trail
+
+    private enum LinkTarget: Sendable {
+        case missing, folder, package, file
+    }
+
+    /// Follows a link clicked in the Markdown document `document` to a local file or folder.
+    /// A file opens in the middle panel and joins the trail, which starts with `document`; a folder
+    /// opens in the file list; a missing target changes nothing and says so.
+    func followLink(_ url: URL, from document: URL) async {
+        let file = url.normalizedFileURL
+        let fragment = url.fragment(percentEncoded: false).flatMap { $0.isEmpty ? nil : $0 }
+        let kind = await Task.detached(priority: .userInitiated) { () -> LinkTarget in
+            var isDirectory: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: file.pathKey, isDirectory: &isDirectory) else { return .missing }
+            guard isDirectory.boolValue else { return .file }
+            let isPackage = (try? file.resourceValues(forKeys: [.isPackageKey]).isPackage) ?? false
+            return isPackage == true ? .package : .folder
+        }.value
+        // The reader may have moved on while the filesystem was checked.
+        guard target?.pathKey == document.pathKey else { return }
+        switch kind {
+        case .missing:
+            linkMessage = String(localized: "There’s no file or folder at “\(PathFormatting.absolutePath(of: file))”.")
+        case .folder:
+            navigate(to: .folder(file))
+        case .package:
+            navigate(to: .folder(file.deletingLastPathComponent()), selecting: file)
+        case .file:
+            var trail = self.trail ?? DocumentTrail(root: document)
+            trail.follow(file)
+            anchorRequest = nil
+            if let fragment {
+                anchorCounter += 1
+                anchorRequest = AnchorRequest(url: file, fragment: fragment, id: anchorCounter)
+            }
+            showTrail(trail, keepingAnchor: true)
+        }
+    }
+
+    /// Shows an earlier document in the trail, as if Back were chosen until it appears.
+    func goToTrailItem(_ index: Int) {
+        guard var trail, trail.isActive, index < trail.items.count - 1 else { return }
+        trail.goBack(to: index)
+        showTrail(trail)
+    }
+
+    func showLinkMessage(_ message: String) { linkMessage = message }
+
+    func dismissLinkMessage() { linkMessage = nil }
+
+    private func showTrail(_ trail: DocumentTrail, keepingAnchor: Bool = false) {
+        self.trail = trail
+        if !keepingAnchor { anchorRequest = nil }
+        refreshTarget(resetContent: true)
+    }
+
+    /// Drops the trail. Returns whether it was deciding the target.
+    @discardableResult
+    private func endTrail() -> Bool {
+        let wasActive = trail?.isActive == true
+        trail = nil
+        anchorRequest = nil
+        return wasActive
     }
 
     // MARK: Focus and clipboard
@@ -493,6 +589,7 @@ final class BrowserModel: FileTreeControllerDelegate {
             fileWatcher = nil
             revisionTask?.cancel()
             revision = nil
+            linkMessage = nil
         }
 
         guard let target else {
@@ -629,13 +726,14 @@ final class BrowserModel: FileTreeControllerDelegate {
     }
 
     private func apply(_ entry: HistoryEntry) {
+        endTrail()
         scope = entry.scope
         if remembersFolder, let folder = scope.folderURL?.pathKey, defaults.string(forKey: StartupOptions.lastFolderPathKey) != folder {
             defaults.set(folder, forKey: StartupOptions.lastFolderPathKey)
         }
         selection = entry.selection
-        canGoBack = history.canGoBack
-        canGoForward = history.canGoForward
+        historyCanGoBack = history.canGoBack
+        historyCanGoForward = history.canGoForward
         tree.setScope(entry.scope, selecting: entry.selection, expanded: entry.expanded)
         refreshTarget(resetContent: true)
     }
@@ -643,7 +741,9 @@ final class BrowserModel: FileTreeControllerDelegate {
     // MARK: FileTreeControllerDelegate
 
     func fileTree(_ tree: FileTreeController, didSelect url: URL?) {
+        // The tree also reports the selection it restores after loading rows; only a change ends the trail.
         guard url?.pathKey != selection?.pathKey else { return }
+        endTrail()
         selection = url
         refreshTarget(resetContent: true)
     }
