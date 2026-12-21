@@ -102,4 +102,44 @@ struct PreviewLoaderTests {
         limits.imageBytes = 10
         #expect(reason(load("image.png", limits: limits)) == .tooLarge(limit: 10))
     }
+
+    @Test func imagesOverThePixelLimitSaySo() throws {
+        var limits = PreviewLoader.Limits.standard
+        limits.imageSourcePixels = 1
+        let content = load("image.png", limits: limits)
+        #expect(reason(content) == .tooManyPixels(limit: 1))
+        if case .unavailable(let value) = content {
+            #expect(value.message.contains("megapixels"))
+            #expect(!value.message.contains("MB"))
+        }
+    }
+
+    @Test func dataFilesGetAnOutlineOrTable() throws {
+        _ = try dir.file("data.json", #"{"name": "Rastro", "tags": ["a", "b"]}"#)
+        _ = try dir.file("broken.json", "{\n  \"a\": 1,\n}")
+        _ = try dir.file("people.csv", "name;age\nAna;30\nBo;41\n")
+        _ = try dir.file("people.tsv", "name\tage\nAna\t30\n")
+        guard case .text(let json) = load("data.json"), case .json(let root)? = json.structure else { Issue.record("expected an outline"); return }
+        #expect(root.children?.map(\.key) == ["name", "tags"])
+        guard case .text(let broken) = load("broken.json"), case .invalidJSON(let error)? = broken.structure else { Issue.record("expected an error"); return }
+        #expect(error.line == 2, "a trailing comma is reported where it is")
+        #expect(!error.isLimit)
+        guard case .text(let csv) = load("people.csv"), case .table(let table)? = csv.structure else { Issue.record("expected a table"); return }
+        #expect(table.header == ["name", "age"])
+        #expect(table.rows == [["Ana", "30"], ["Bo", "41"]])
+        guard case .text(let tsv) = load("people.tsv"), case .table(let tabs)? = tsv.structure else { Issue.record("expected a table"); return }
+        #expect(tabs.rows == [["Ana", "30"]])
+        guard case .text(let notes) = load("notes.txt") else { Issue.record("expected text"); return }
+        #expect(notes.structure == nil)
+    }
+
+    @Test func dataFilesCutShortAreTextOnly() throws {
+        _ = try dir.file("big.json", "[" + String(repeating: "1,", count: 1000) + "1]")
+        var limits = PreviewLoader.Limits.standard
+        limits.textBytes = 100
+        guard case .text(let text) = load("big.json", limits: limits) else { Issue.record("expected text"); return }
+        #expect(text.isTruncated)
+        #expect(text.structure == nil)
+        #expect(PreviewLoader.isStructured(text.url))
+    }
 }

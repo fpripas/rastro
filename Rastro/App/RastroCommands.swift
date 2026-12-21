@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 extension FocusedValues {
@@ -8,6 +9,14 @@ struct RastroCommands: Commands {
     @FocusedValue(\.browserModel) private var model
 
     var body: some Commands {
+        CommandGroup(after: .newItem) {
+            Divider()
+            Button("Reveal in Finder") { model?.revealInFinder() }
+                .keyboardShortcut("r", modifiers: [.command, .option])
+                .disabled(model?.canRevealInFinder != true)
+            OpenWithMenu(model: model)
+        }
+
         CommandGroup(after: .pasteboard) {
             Divider()
             Button("Copy Absolute Path") { model?.copyAbsolutePath() }
@@ -80,5 +89,41 @@ struct RastroCommands: Commands {
                 .keyboardShortcut("g", modifiers: [.command, .shift])
                 .disabled(model?.isGoToFolderPresented != false)
         }
+    }
+}
+
+/// The current item's Open With choices: its default app first, then the others.
+struct OpenWithMenu: View {
+    let model: BrowserModel?
+    /// Shows an icon in place of the title; the title stays for VoiceOver.
+    var showsIcon = false
+
+    var body: some View {
+        let applications = model?.openWithApplications ?? .none
+        Menu {
+            if let app = applications.defaultApp {
+                Button {
+                    model?.open(with: app)
+                } label: {
+                    Label { Text("\(FileActions.name(of: app)) (default)") } icon: { Image(nsImage: FileActions.icon(of: app)) }
+                }
+                if !applications.others.isEmpty { Divider() }
+            }
+            ForEach(applications.others, id: \.self) { app in
+                Button {
+                    model?.open(with: app)
+                } label: {
+                    Label { Text(FileActions.name(of: app)) } icon: { Image(nsImage: FileActions.icon(of: app)) }
+                }
+            }
+        } label: {
+            if showsIcon {
+                Label("Open With", systemImage: "arrow.up.forward.app")
+                    .labelStyle(.iconOnly)
+            } else {
+                Text("Open With")
+            }
+        }
+        .disabled(applications.isEmpty)
     }
 }

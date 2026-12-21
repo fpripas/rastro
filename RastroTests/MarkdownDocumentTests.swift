@@ -8,9 +8,10 @@ struct MarkdownDocumentTests {
     private func text(_ inline: MarkdownInline) -> String { inline.plainText }
 
     @Test func headingAndParagraphWithLink() throws {
-        guard case .heading(let level, let title) = blocks[0] else { Issue.record("expected heading"); return }
+        guard case .heading(let level, let title, let anchor) = blocks[0] else { Issue.record("expected heading"); return }
         #expect(level == 1)
         #expect(text(title) == "Fixture Title")
+        #expect(anchor == "fixture-title")
 
         guard case .paragraph(let paragraph) = blocks[1], case .text(let attributed) = paragraph.segments.first else {
             Issue.record("expected paragraph"); return
@@ -42,20 +43,21 @@ struct MarkdownDocumentTests {
     @Test func tableWithAlignment() throws {
         guard case .table(let table) = blocks[6] else { Issue.record("expected table"); return }
         #expect(table.alignments == [.leading, .trailing])
-        #expect(table.header.map { String($0.characters) } == ["Left", "Right"])
-        #expect(table.rows.map { $0.map { String($0.characters) } } == [["a", "1"]])
+        #expect(table.header.map(\.plainText) == ["Left", "Right"])
+        #expect(table.rows.map { $0.map(\.plainText) } == [["a", "1"]])
         guard case .thematicBreak = blocks[7] else { Issue.record("expected rule"); return }
     }
 
-    @Test func imagesResolveLocallyAndRawHTMLStaysText() throws {
+    @Test func imagesResolveLocallyAndHTMLKeepsItsText() throws {
         guard case .paragraph(let paragraph) = blocks[8] else { Issue.record("expected image paragraph"); return }
-        let images = paragraph.segments.compactMap { segment -> URL? in
-            if case .image(let url, _) = segment { return url }
+        let images = paragraph.segments.compactMap { segment -> MarkdownImage? in
+            if case .image(let image) = segment { return image }
             return nil
         }
-        #expect(images.map(\.absoluteString) == ["file:///tmp/doc/docs/pixel.png", "https://example.com/remote.png"])
+        #expect(images.compactMap(\.url?.absoluteString) == ["file:///tmp/doc/docs/pixel.png", "https://example.com/remote.png"])
+        #expect(images.map(\.alt) == ["Local image", "Remote image"])
         guard case .html(let html) = blocks[9] else { Issue.record("expected html block"); return }
-        #expect(html == "<div>raw html</div>")
+        #expect(html.inline.plainText == "raw html")
         #expect(blocks.count == 10)
     }
 

@@ -24,6 +24,7 @@ struct PreviewPane: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(nsColor: .textBackgroundColor))
+        .environment(model)
     }
 }
 
@@ -35,10 +36,12 @@ struct PreviewContentView: View {
     var body: some View {
         switch content {
         case .directory(let summary):
-            DirectorySummaryView(summary: summary, isScope: summary.url.pathKey == model.scope.folderURL?.pathKey)
-                .focusable()
-                .focusEffectDisabled()
-                .focused(focusedPane, equals: .preview)
+            TrailHeaderIfNeeded(url: summary.url, model: model) {
+                DirectorySummaryView(summary: summary, isScope: summary.url.pathKey == model.scope.folderURL?.pathKey)
+                    .focusable()
+                    .focusEffectDisabled()
+                    .focused(focusedPane, equals: .preview)
+            }
         case .markdown(let markdown):
             VStack(spacing: 0) {
                 PreviewHeader(url: markdown.source.url) {
@@ -58,10 +61,7 @@ struct PreviewContentView: View {
                     TextZoomButtons(model: model)
                 }
                 if let document = markdown.document, model.markdownMode == .rendered {
-                    MarkdownView(document: document, model: model)
-                        .focusable()
-                        .focusEffectDisabled()
-                        .focused(focusedPane, equals: .preview)
+                    MarkdownView(document: document, url: markdown.source.url, model: model)
                 } else {
                     TextPreviewView(preview: markdown.source, model: model)
                 }
@@ -69,28 +69,52 @@ struct PreviewContentView: View {
         case .text(let text):
             VStack(spacing: 0) {
                 PreviewHeader(url: text.url) {
-                    TruncationLabel(text: text, note: nil)
+                    StructureLabel(text: text)
+                    if text.structure?.isViewable == true {
+                        Picker("View", selection: $model.structuredMode) {
+                            Text(text.structure?.viewName ?? "").tag(StructuredMode.structured)
+                            Text("Source").tag(StructuredMode.source)
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .controlSize(.small)
+                        .fixedSize()
+                        .help("Show the file as an outline or table, or as text")
+                    }
                     TextZoomButtons(model: model)
                 }
-                TextPreviewView(preview: text, model: model)
+                switch model.structuredMode == .structured ? text.structure : nil {
+                case .json(let root)?:
+                    JSONOutlineView(id: text.id, root: root, zoom: model.textZoom, text: text.text,
+                                    registerFocusView: { model.previewFocusView = $0 })
+                case .table(let table)?:
+                    CSVTableView(id: text.id, table: table, zoom: model.textZoom,
+                                 registerFocusView: { model.previewFocusView = $0 })
+                default:
+                    TextPreviewView(preview: text, model: model)
+                }
             }
         case .image(let image):
             ImagePreviewView(preview: image, model: model)
         case .pdf(let pdf):
             PDFPreviewView(preview: pdf, model: model)
         case .unavailable(let unavailable):
-            UnavailablePreviewView(preview: unavailable)
-                .focusable()
-                .focusEffectDisabled()
-                .focused(focusedPane, equals: .preview)
+            TrailHeaderIfNeeded(url: content.url, model: model) {
+                UnavailablePreviewView(preview: unavailable)
+                    .focusable()
+                    .focusEffectDisabled()
+                    .focused(focusedPane, equals: .preview)
+            }
         }
     }
 }
 
-/// File name on the left, context-specific details and controls on the right.
+/// File name on the left, context-specific details and controls on the right. Below it, the
+/// document trail while one is shown, and any problem with the last link followed.
 struct PreviewHeader<Trailing: View>: View {
     let url: URL
     @ViewBuilder var trailing: Trailing
+    @Environment(BrowserModel.self) private var model: BrowserModel?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -106,8 +130,168 @@ struct PreviewHeader<Trailing: View>: View {
             .padding(.horizontal, 12)
             .frame(height: 34)
             Divider()
+            if let model {
+                DocumentTrailBar(model: model)
+                LinkMessageBar(model: model)
+            }
         }
         .background(.bar)
+    }
+}
+
+/// Puts a header over previews that have none, so the trail stays visible when a link leads to
+/// a folder summary or a file that can't be previewed.
+private struct TrailHeaderIfNeeded<Content: View>: View {
+    let url: URL
+    let model: BrowserModel
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        if model.trailItems.isEmpty {
+            content
+        } else {
+            VStack(spacing: 0) {
+                PreviewHeader(url: url) { EmptyView() }
+                content.frame(maxHeight: .infinity)
+            }
+        }
+    }
+}
+
+/// The documents opened by following links, oldest first. Earlier ones can be clicked to go back
+/// to them; the last is the one shown.
+struct DocumentTrailBar: View {
+    let model: BrowserModel
+
+    var body: some View {
+        let items = model.trailItems
+        if !items.isEmpty {
+            let names = Self.names(for: items)
+            HStack(spacing: 6) {
+                Button { model.goBack() } label: {
+                    Label("Back", systemImage: "chevron.backward")
+                        .labelStyle(.iconOnly)
+                        .frame(width: 16, height: 16)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .help(String(localized: "Back to \(names[max(items.count - 2, 0)])"))
+                .accessibilityLabel(Text("Back to \(names[max(items.count - 2, 0)])"))
+                // Left-aligned while it fits; scrollable, showing the end, once it doesn't.
+                ViewThatFits(in: .horizontal) {
+                    crumbs(items, names: names)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        crumbs(items, names: names)
+                    }
+                    .defaultScrollAnchor(.trailing)
+                }
+                Spacer(minLength: 0)
+            }
+            .font(.callout)
+            .padding(.horizontal, 12)
+            .frame(height: 26)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(Text("Document trail"))
+            Divider()
+        }
+    }
+
+    private func crumbs(_ items: [URL], names: [String]) -> some View {
+        HStack(spacing: 4) {
+            ForEach(Array(items.enumerated()), id: \.offset) { index, url in
+                if index > 0 {
+                    Image(systemName: "chevron.right")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                        .accessibilityHidden(true)
+                }
+                if index == items.count - 1 {
+                    Text(names[index])
+                        .fontWeight(.semibold)
+                        .help(PathFormatting.absolutePath(of: url))
+                        .accessibilityAddTraits(.isSelected)
+                } else {
+                    Button(names[index]) { model.goToTrailItem(index) }
+                        .buttonStyle(.link)
+                        .linkCursor()
+                        .help(String(localized: "Go back to \(PathFormatting.absolutePath(of: url))"))
+                }
+            }
+        }
+        .lineLimit(1)
+        .fixedSize()
+    }
+
+    /// File names, with the folder added where two documents share a name.
+    static func names(for items: [URL]) -> [String] {
+        let counts = Dictionary(grouping: items, by: \.lastPathComponent).mapValues(\.count)
+        return items.map { url in
+            guard counts[url.lastPathComponent, default: 0] > 1 else { return url.lastPathComponent }
+            return url.deletingLastPathComponent().lastPathComponent + "/" + url.lastPathComponent
+        }
+    }
+}
+
+/// The pointing hand over a control that reads as a link.
+private struct LinkCursor: ViewModifier {
+    @State private var isPushed = false
+
+    func body(content: Content) -> some View {
+        if #available(macOS 15, *) {
+            content.pointerStyle(.link)
+        } else {
+            content
+                .onHover { isInside in
+                    if isInside, !isPushed {
+                        NSCursor.pointingHand.push()
+                        isPushed = true
+                    } else if !isInside, isPushed {
+                        NSCursor.pop()
+                        isPushed = false
+                    }
+                }
+                // A crumb clicked becomes the current one, which isn't a link.
+                .onDisappear {
+                    if isPushed { NSCursor.pop() }
+                    isPushed = false
+                }
+        }
+    }
+}
+
+extension View {
+    func linkCursor() -> some View { modifier(LinkCursor()) }
+}
+
+/// A one-line problem with the last link followed, such as a missing file.
+struct LinkMessageBar: View {
+    let model: BrowserModel
+
+    var body: some View {
+        if let message = model.linkMessage {
+            HStack(spacing: 6) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .symbolRenderingMode(.multicolor)
+                    .accessibilityHidden(true)
+                Text(message)
+                    .lineLimit(2)
+                    .textSelection(.enabled)
+                Spacer(minLength: 8)
+                Button {
+                    model.dismissLinkMessage()
+                } label: {
+                    Image(systemName: "xmark")
+                }
+                .buttonStyle(.borderless)
+                .help("Dismiss")
+                .accessibilityLabel(Text("Dismiss"))
+            }
+            .font(.callout)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 5)
+            .accessibilityElement(children: .combine)
+            Divider()
+        }
     }
 }
 
@@ -116,14 +300,55 @@ private struct TruncationLabel: View {
     let note: String?
 
     var body: some View {
-        let lines = text.lineCount.formatted()
         let truncated = text.isTruncated
             ? String(localized: "Showing first \(ByteCountFormatter.string(fromByteCount: Int64(text.displayedBytes), countStyle: .file)) of \(ByteCountFormatter.string(fromByteCount: text.totalBytes, countStyle: .file))")
             : nil
-        Text([note, text.encodingName, String(localized: "\(lines) lines"), truncated].compactMap { $0 }.joined(separator: " · "))
+        Text([note, text.encodingName, String(AttributedString(localized: "^[\(text.lineCount) line](inflect: true)").characters), truncated].compactMap { $0 }.joined(separator: " · "))
             .font(.callout)
             .foregroundStyle(.secondary)
             .lineLimit(1)
+    }
+}
+
+/// Encoding, size and truncation for text; for a data file also what the structured view
+/// leaves out, or why the file couldn't be read as JSON.
+private struct StructureLabel: View {
+    let text: TextPreview
+
+    var body: some View {
+        switch text.structure {
+        case .invalidJSON(let error)?:
+            Label(error.isLimit ? String(localized: "Too large for an outline")
+                                : String(localized: "Not valid JSON at line \(error.line), column \(error.column)"),
+                  systemImage: "exclamationmark.triangle")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .help(error.message)
+        case .table(let table)? where table.isTruncated:
+            TruncationLabel(text: text, note: String(localized: "Table cut short at \(table.rows.count.formatted()) rows"))
+        case nil where text.isTruncated && PreviewLoader.isStructured(text.url):
+            TruncationLabel(text: text, note: String(localized: "Too large for the structured view"))
+        default:
+            TruncationLabel(text: text, note: nil)
+        }
+    }
+}
+
+extension TextStructure {
+    /// Whether there is an outline or table to switch to.
+    var isViewable: Bool {
+        switch self {
+        case .json, .table: true
+        case .invalidJSON: false
+        }
+    }
+
+    var viewName: String {
+        switch self {
+        case .json: String(localized: "Outline")
+        case .table, .invalidJSON: String(localized: "Table")
+        }
     }
 }
 
@@ -187,26 +412,6 @@ struct UnavailablePreviewView: View {
                     Text(details.joined(separator: " · ")).foregroundStyle(.tertiary)
                 }
             }
-        }
-    }
-}
-
-/// Links in previews open only on an explicit click: web and mail links in the default app,
-/// local files inside Rastro. Other schemes are ignored.
-@MainActor
-enum LinkPolicy {
-    static func open(_ url: URL, model: BrowserModel) -> OpenURLAction.Result {
-        switch url.scheme?.lowercased() {
-        case "http", "https", "mailto":
-            NSWorkspace.shared.open(url)
-            return .handled
-        case "file":
-            var components = URLComponents(url: url, resolvingAgainstBaseURL: true)
-            components?.fragment = nil
-            if let local = components?.url { model.reveal(local) }
-            return .handled
-        default:
-            return .discarded
         }
     }
 }

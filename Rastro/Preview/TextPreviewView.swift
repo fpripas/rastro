@@ -78,6 +78,11 @@ struct TextPreviewView: NSViewRepresentable {
         textView.string = preview.text
         textView.font = Self.font(zoom: zoom)
         textView.textColor = .textColor
+        if !preview.syntax.isEmpty, let storage = textView.textStorage {
+            storage.beginEditing()
+            SyntaxTheme.applyColors(preview.syntax, to: storage)
+            storage.endEditing()
+        }
         ruler?.zoom = zoom
         ruler?.lineStarts = preview.lineStarts
 
@@ -136,6 +141,9 @@ final class LineNumberRulerView: NSRulerView {
         super.init(scrollView: scrollView, orientation: .verticalRuler)
         clientView = textView
         ruleThickness = 32
+        // Views no longer clip by default; without this the ruler's edge line runs up through the
+        // preview header and toolbar.
+        clipsToBounds = true
         scrollView.contentView.postsBoundsChangedNotifications = true
         textView.postsFrameChangedNotifications = true
         NotificationCenter.default.addObserver(self, selector: #selector(setNeedsRedraw), name: NSView.boundsDidChangeNotification, object: scrollView.contentView)

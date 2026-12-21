@@ -1,6 +1,6 @@
 # Rastro — Product specification
 
-Product specification for v0.1.
+Product specification for v0.2: v0.1 plus the reading and navigation work planned as M4 in ROADMAP.md.
 
 ## Purpose
 Rastro is a fast, native, Git-aware macOS file explorer for reading local files and understanding their history. The filesystem is the workspace. Browsing must never intentionally modify visited files, directories, or Git repositories.
@@ -12,17 +12,22 @@ Each window has three resizable areas, with most of the width going to the previ
 - Start from Locations on first launch: Home, Macintosh HD, Desktop, Documents, Downloads, iCloud Drive if available, and mounted volumes. Discover actual URLs; never assume a username, disk label, or cloud provider path.
 - Reopen the last folder navigated to on launch and in new windows when it is a readable local folder. Otherwise start at Locations. Keep the folder path in app preferences.
 - One simple hierarchy, not separate project/workspace management. A location expands into filesystem folders. Lazy-load only expanded directories; select any file to preview it. Double-click or Return on a folder enters it; left/right expand/collapse; up/down traverse visible rows. Parent, back, forward and go-to-path actions work independently of the tree.
-- View → Collapse All Folders folds the current tree. If the selected item becomes hidden, select its visible top-level ancestor.
+- View → Collapse All Folders, or the collapse button at the end of the navigation bar, folds the current tree. If the selected item becomes hidden, select its visible top-level ancestor.
 - Sort folders first, then names using locale-aware ordering. Preserve expansion, selection and scroll position when possible. Hidden files are off by default; toggle with Cmd+Shift+. Treat packages as single items by default. Handle symlinks without recursive cycles.
 - Visually identify Git roots (including worktrees with a .git file) using an accent and a non-color-only indicator; distinguish ordinary folders. File status indicators are optional secondary detail, not noise.
 - Type to select visible items. No mandatory whole-disk scan, index, imported vault, favorites manager, configuration file or setup wizard.
 - Handle permission denied, missing files, removable volumes, cloud placeholders and slow network volumes gracefully. No automatic Full Disk Access request or cloud download.
+- A bar at the top of the navigation pane holds Locations and Home buttons, so after Go to Folder or any other navigation both are one click away, and a Collapse All Folders icon at its end. The button for where you are is shown selected; at Home the Home button stays visible and selected.
 
 ### Middle — preview
 - Preview on selection, without a separate Open action. Keep keyboard focus in navigation while browsing.
-- Markdown: formatted headings, lists, tables, tasks, code blocks, blockquotes, links and local relative images. Toggle rendered/source; external content is blocked by default. Mermaid/math can follow after core rendering is reliable.
+- Markdown: formatted headings, lists, tables, tasks, code blocks with syntax highlighting, blockquotes, links, local images (Markdown and HTML `<img>` syntax, including SVG), Mermaid diagrams and math. Common formatting HTML (emphasis, links, line breaks, centered blocks) is kept; other tags are dropped and their text kept, and scripts, styles and embedded content are dropped entirely. The rendered document uses the full width of the middle panel; tables fit that width and wrap long cell text between words. Toggle rendered/source. Remote images are never loaded; a placeholder names them. YAML front matter at the top of a file (between `---` lines) is shown as a table of its keys and values, not as Markdown; a block that doesn't read as top-level `key: value` lines stays Markdown.
+- Markdown links, and the crumbs of the trail below, show the pointing-hand cursor and act only on click. Web and mail links carry a small arrow after their text and open in the default app. A link to a heading in the same document (`#anchor`) scrolls to it.
+- A link to another local file opens it in the middle panel and reveals it in the navigation pane: the folders down to it expand and its row is selected, but the pane's folder never changes (a document outside that folder, or hidden, leaves the pane without a selection). It also starts a breadcrumb trail on a second line of the preview header. The first crumb is the document you started from; each link you follow adds one. Following a link to a document already in the trail goes back to that crumb instead of adding it again, so the trail never repeats. The trail's back button, the toolbar Back button and Go ▸ Back return to the previous crumb, and clicking a crumb returns to it; the navigation pane selects each document as it is shown. The inspector and status bar describe the document being shown. Selecting an item in the file list, or navigating to another folder, ends the trail. A link to a folder opens it in the navigation pane. If a link's target doesn't exist, the header says so and nothing else changes.
+- Mermaid and math: ` ```mermaid ` blocks are drawn as diagrams, and `$…$`, `$$…$$` and ` ```math ` blocks as math. They are drawn by bundled copies of mermaid and KaTeX in a hidden, offline web view that runs only Rastro's own scripts; the document's text is passed in as data. A diagram or formula that can't be drawn shows its source and the error.
 - Text zoom: rendered Markdown, Markdown source, plain text and diffs share one zoom level (zoom out, actual size, zoom in), kept until the app quits and never stored.
-- Source/text: readable monospaced text, syntax highlighting where supported; preserve original bytes and encoding, show line numbers as appropriate. JSON and CSV get readable text initially, structured views later.
+- Source/text: readable monospaced text with syntax highlighting for common languages, chosen by file name, extension or `#!` line (color is a secondary cue, never the only one); preserve original bytes and encoding, show line numbers.
+- JSON shows a collapsible outline with keys in file order, and CSV/TSV a table whose first row is the header. Both have a Source toggle; a file that is invalid or too large for the structured view falls back to its source with a note.
 - Images and PDFs: fit/zoom with readable dimensions and page controls. Use system preview capabilities where suitable for supported types and safe fallbacks for others.
 - Directories show a minimal summary or empty selection state, never recursively calculate size by default. Binary, huge, inaccessible and unsupported files display a useful explanation instead of a frozen editor.
 - Refresh selected content when another process changes it. Preserve scroll where possible, cancel stale preview work, cap reads/decoding, and show loading only when necessary.
@@ -33,7 +38,7 @@ Each window has three resizable areas, with most of the width going to the previ
 - In a Git working tree: the status bar shows the current branch or detached HEAD and available local status; clicking the branch shows repository root/name, upstream, locally configured remotes (redact credentials) and other repository details. Do not fetch remote information.
 - For tracked files: show paginated file-specific commits (subject, date, author; the hash in a tooltip and in the commit's header when opened), newest first, with best-effort rename following. Select a commit to view the historical file or diff in the middle panel, with a clear return to working copy. Diffs show only the file's changed lines with old and new line numbers and mark skipped unchanged lines; Git's own headers and hunk lines are not shown. Never checkout or modify the working tree.
 - Copy Git-relative Path, shown with the absolute path, when the selected item is inside a repository (relative to the nearest working tree root, slash-separated, not shell-quoted). Show a clear untracked/ignored/deleted state where determinable; history is unavailable for untracked files. Outside repositories, display ordinary metadata rather than a Git error.
-- Copy plain paths to the system pasteboard. Reveal in Finder and Open With are explicit user actions only; do not launch other apps automatically.
+- Copy plain paths to the system pasteboard. Reveal in Finder and Open With (the default app first, then other apps that can open the item) are explicit user actions in the inspector (icons after the absolute path's copy button), the File menu and the file list's context menu; never launch other apps automatically.
 
 ## Keyboard contract
 | Shortcut | Action |
@@ -50,6 +55,7 @@ Each window has three resizable areas, with most of the width going to the previ
 | Cmd+P | Quick navigation within current scope (not mandatory global indexing) |
 | Cmd+1 / 2 / 3 | Focus navigation / preview / inspector |
 | Cmd+Shift+C | Copy absolute path |
+| Cmd+Option+R | Reveal in Finder |
 | Cmd+Option+C | Copy Git-relative path |
 | Cmd+Plus / Minus / 0 | Zoom in / out / actual size |
 | Cmd+/ | Show or hide the status bar |
@@ -57,7 +63,7 @@ Each window has three resizable areas, with most of the width going to the previ
 Verify conflicts with standard macOS controls; contextual arrow shortcuts apply only while navigation is focused.
 
 ## Privacy and non-invasive promise
-No account, telemetry, workspace import, in-folder metadata, hidden app files, proprietary formats, remote fetches, auto-downloads, or writes to repositories during browsing. Rastro never changes configuration on the computer: no writes to Git configuration (global, system or repository, including safe.directory), system settings, other applications' preferences or shell profiles, and no installing or prompting to install tools such as Apple's developer tools. Store optional window preferences only in standard app-owned macOS storage; use memory-bounded transient caches. Respect macOS access controls. Never silently request elevated privileges. Explicit copy actions write only to the clipboard. System services and external applications may have their own behavior; Rastro must not request their file mutations during preview.
+No account, telemetry, workspace import, in-folder metadata, hidden app files, proprietary formats, remote fetches, auto-downloads, or writes to repositories during browsing. Rastro never changes configuration on the computer: no writes to Git configuration (global, system or repository, including safe.directory), system settings, other applications' preferences or shell profiles, and no installing or prompting to install tools such as Apple's developer tools. Store optional window preferences only in standard app-owned macOS storage; use memory-bounded transient caches. Respect macOS access controls. Never silently request elevated privileges. Explicit copy actions write only to the clipboard. The only scripts Rastro runs are its own bundled diagram and math renderers, in a hidden web view with network access blocked; documents' own HTML and scripts never run. System services and external applications may have their own behavior; Rastro must not request their file mutations during preview.
 
 ## MVP acceptance
 - Browse normal and Git folders with mouse and keyboard, including hidden toggle, up/back/forward, volumes and permissions.
@@ -67,5 +73,5 @@ No account, telemetry, workspace import, in-folder metadata, hidden app files, p
 - Run read-only regression tests against temporary filesystem and Git fixtures: compare file contents, paths and Git index/config before and after browsing. No new project metadata, including .DS_Store or .rastro, created by Rastro.
 - All preview and Git work is cancellable/off the main thread, with errors surfaced unobtrusively. No hard performance promises until measured.
 
-## Out of scope for v0.1
-File editing, create/move/delete, Git staging/commit/push/pull/merge, terminal, cloud sync, AI chat, background indexing, plugins, a CLI launcher and cross-platform support.
+## Out of scope
+File editing, create/move/delete, Git staging/commit/push/pull/merge, terminal, cloud sync, AI chat, background indexing, plugins and cross-platform support.

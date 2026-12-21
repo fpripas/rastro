@@ -14,7 +14,7 @@ Rastro is designed for developers, founders, knowledge-base users and anyone exp
 
 | Navigate | Preview | Understand |
 | --- | --- | --- |
-| Browse from your last open folder or macOS Locations with mouse or keyboard. Git roots are visually distinct. | Read formatted Markdown, source, images, PDFs and other supported files on selection. | Inspect repository context, per-file Git history and local diffs; copy absolute or Git-relative paths. |
+| Browse from your last open folder or macOS Locations with mouse or keyboard; Locations and Home are always one click away. Git roots are visually distinct. | Read formatted Markdown with tables, images, math and Mermaid diagrams, and follow its links between documents. See source with syntax colors, JSON as an outline, CSV as a table, plus images, PDFs and other supported files. | Inspect repository context, per-file Git history and local diffs; copy absolute or Git-relative paths; reveal an item in Finder or open it in another app. |
 
 ## Screenshots
 
@@ -32,7 +32,7 @@ Rastro is designed for developers, founders, knowledge-base users and anyone exp
 - **Changes nothing on your Mac.** Rastro never writes Git configuration (yours, the system's or a repository's), system settings or other apps' preferences, and never installs or offers to install tools. Its only writes are its own preferences, in its own app storage, and the clipboard when you copy a path.
 
 ## Build and run
-Requirements: macOS 14 or later and a recent Xcode. The project uses Xcode 16 folder-synchronized groups; it is developed and tested with Xcode 27.3 on macOS 27.3. There are no third-party dependencies.
+Requirements: macOS 14 or later and a recent Xcode. The project uses Xcode 16 folder-synchronized groups; it is developed and tested with Xcode 27.3 on macOS 27.3. The only third-party code is KaTeX and Mermaid, bundled unchanged to draw math and diagrams; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ```bash
 xcodebuild -project Rastro.xcodeproj -scheme Rastro -configuration Debug -derivedDataPath build/DerivedData build
@@ -50,6 +50,11 @@ xcodebuild -project Rastro.xcodeproj -scheme Rastro -derivedDataPath build/Deriv
 
 UI tests take over the keyboard and screen for about a minute.
 
+## Markdown
+Markdown fills the middle panel at any width, and tables wrap long cells between words. Local images show, SVG included; remote images are never downloaded. Common HTML such as `<img>`, `<br>`, links, emphasis and centered blocks is kept, and scripts are dropped. `$…$`, `$$…$$`, ` ```math ` and ` ```mermaid ` blocks are drawn by bundled copies of KaTeX and Mermaid in a hidden web view that has no network access. A formula or diagram that can't be drawn shows its source and the error. Code blocks are colored by their fence's language. Front matter at the top of a file, such as a skill's `name` and `description` between `---` lines, shows as a small table of keys and values.
+
+Links act only when clicked. Web and mail links have a small arrow after their text and open in your browser or mail app. `#heading` links scroll within the document. A link to another local file opens it in place, opens its folders in the file list and selects it there, and starts a trail of the documents you followed under the file name. The file list stays on the same folder; a document outside it, or hidden, leaves the list without a selection. Following a link to a document already in the trail goes back to it, and Back (in the trail, the toolbar or the Go menu) steps back through it. Selecting something in the file list ends the trail. If a link's file is missing, the header says so.
+
 ## Git
 Git details are optional. Rastro uses an installed Git 2.31 or later: the one from Xcode or the Command Line Tools, or Homebrew's. It never runs `/usr/bin/git`, which offers to install Apple's developer tools when they are missing. Without Git, browsing and previews work as usual.
 
@@ -64,7 +69,7 @@ In VoiceOver, choose **Changed lines** in the rotor to move through additions an
 ## Keyboard
 Arrow and Return shortcuts apply while the file list has focus.
 
-**File → New Window** opens another browser with its own selection and history. Rastro opens new windows at the last folder you navigated to when it can restore it, and opens Locations otherwise. Choose **View → Collapse All Folders** to fold the left pane's tree within the current folder.
+**File → New Window** opens another browser with its own selection and history. Rastro opens new windows at the last folder you navigated to when it can restore it, and opens Locations otherwise. Choose **View → Collapse All Folders**, or click the collapse icon at the top right of the left pane, to fold its tree within the current folder.
 
 | Shortcut | Action |
 | --- | --- |
@@ -80,6 +85,7 @@ Arrow and Return shortcuts apply while the file list has focus.
 | Cmd+1 / 2 / 3 | Focus navigation / preview / inspector |
 | Cmd+Shift+C | Copy absolute path |
 | Cmd+Option+C | Copy Git-relative path |
+| Cmd+Option+R | Reveal in Finder |
 | Cmd+Plus / Minus / 0 | Zoom in / out / actual size (text, Markdown and diffs share one level; images and PDFs zoom on their own) |
 | Cmd+/ | Show or hide the status bar |
 | Esc | Back to the working copy from a commit or local changes |
@@ -89,6 +95,7 @@ Arrow and Return shortcuts apply while the file list has focus.
 - [Technical architecture](ARCHITECTURE.md)
 - [Roadmap](ROADMAP.md)
 - [Contributor and coding agent guidelines](AGENTS.md)
+- [Third-party notices](THIRD_PARTY_NOTICES.md)
 
 ## Contributing
 Ideas, bug reports and focused contributions are welcome. Read the specification and contributor guidelines before proposing features. The guiding rule: keep Rastro simple, fast and non-invasive.
