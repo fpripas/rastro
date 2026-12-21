@@ -59,8 +59,8 @@ struct ContentView: View {
     }
 }
 
-/// Locations and Home, one click away wherever the window has gone. The button for where the
-/// window is shows as selected.
+/// Locations and Home, one click away wherever the window has gone, and Collapse All at the end.
+/// The button for where the window is shows as selected.
 struct NavigationBar: View {
     let model: BrowserModel
 
@@ -71,6 +71,8 @@ struct NavigationBar: View {
             ShortcutButton(title: "Home", systemImage: "house", isSelected: model.currentShortcut == .home,
                            help: "Go to your home folder (⇧⌘H)") { model.goHome() }
             Spacer(minLength: 0)
+            ShortcutButton(title: "Collapse All Folders", systemImage: "rectangle.compress.vertical", isSelected: false,
+                           showsTitle: false, help: "Collapse All Folders") { model.tree.collapseAllFolders() }
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
@@ -81,13 +83,15 @@ private struct ShortcutButton: View {
     let title: LocalizedStringKey
     let systemImage: String
     let isSelected: Bool
+    /// Without the title the icon stands alone; VoiceOver still reads the title.
+    var showsTitle = true
     let help: LocalizedStringKey
     let action: () -> Void
     @State private var isHovered = false
 
     var body: some View {
         Button(action: action) {
-            Label(title, systemImage: systemImage)
+            label
                 .font(.callout.weight(isSelected ? .semibold : .regular))
                 .foregroundStyle(isSelected ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
                 .lineLimit(1)
@@ -103,6 +107,15 @@ private struct ShortcutButton: View {
         .onHover { isHovered = $0 }
         .help(help)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    @ViewBuilder private var label: some View {
+        if showsTitle {
+            Label(title, systemImage: systemImage)
+        } else {
+            Label(title, systemImage: systemImage)
+                .labelStyle(.iconOnly)
+        }
     }
 }
 
