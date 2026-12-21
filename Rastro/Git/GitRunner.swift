@@ -45,6 +45,8 @@ enum GitSafety {
     /// diff programs, no textconv programs, no color codes.
     static let diffSafetyArguments = ["--no-ext-diff", "--no-textconv", "--no-color"]
     static let diffSubcommands: Set<String> = ["log", "show", "diff"]
+    /// These commands can consult filters while comparing the working tree.
+    static let workingTreeSubcommands: Set<String> = ["status", "diff"]
     /// `git config` may only read: these options, plus one pattern.
     static let configReadOptions: Set<String> = ["--null", "--get-regexp"]
 
@@ -162,6 +164,29 @@ enum GitSafety {
     }
 }
 
+/// Process-level enforcement for working-tree comparisons. A repository's config can change
+/// between reading the filter names and starting Git, so command-line overrides aren't enough.
+enum GitWorkingTreeSandbox {
+    static let launcher = URL(filePath: "/usr/bin/sandbox-exec")
+
+    private static let profile = """
+    (version 1)
+    (allow default)
+    (deny file-write*)
+    (allow file-write-data (literal "/dev/null"))
+    (deny network*)
+    (deny process-fork)
+    (deny process-exec)
+    (allow process-exec (literal (param "RASTRO_GIT_EXECUTABLE")))
+    """
+
+    static func arguments(executable: URL, arguments: [String]) -> [String] {
+        let path = executable.resolvingSymlinksInPath().path(percentEncoded: false)
+        // Pass the path as a profile parameter, outside both the profile source and any shell.
+        return ["-p", profile, "-D", "RASTRO_GIT_EXECUTABLE=\(path)", path] + arguments
+    }
+}
+
 /// Runs allowlisted, read-only Git commands with the safety rules above.
 struct GitRunner: Sendable {
     let executable: GitExecutable
@@ -176,12 +201,14 @@ struct GitRunner: Sendable {
     func run(_ command: GitCommand, in directory: URL, overrides: [String] = []) async throws(GitError) -> GitOutput {
         try GitSafety.validate(command.arguments)
         try GitSafety.validate(overrides: overrides)
+        let needsSandbox = command.arguments.first.map(GitSafety.workingTreeSubcommands.contains) == true
+        let arguments = GitSafety.globalArguments + overrides.flatMap { ["-c", $0] } + GitSafety.prepared(command.arguments)
         let state = Performance.signposter.beginInterval("Git Command")
         defer { Performance.signposter.endInterval("Git Command", state) }
         do {
             let output = try await ProcessRunner.run(
-                executable: executable.url,
-                arguments: GitSafety.globalArguments + overrides.flatMap { ["-c", $0] } + GitSafety.prepared(command.arguments),
+                executable: needsSandbox ? GitWorkingTreeSandbox.launcher : executable.url,
+                arguments: needsSandbox ? GitWorkingTreeSandbox.arguments(executable: executable.url, arguments: arguments) : arguments,
                 directory: directory,
                 environment: environment,
                 outputLimit: command.outputLimit,

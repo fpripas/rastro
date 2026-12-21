@@ -51,7 +51,7 @@ The status bar under the preview and inspector shows the branch (or detached com
 
 For a tracked file, the inspector lists the commits that changed it, newest first, following renames, 50 at a time. Choose a commit to see what it changed or the whole file as it was, in the middle panel; choose Local Changes to compare the working copy with the last commit. Changes show only the changed lines and a few around them, with old and new line numbers, and say how many unchanged lines are skipped in between. Press Esc or click Working Copy to go back. Viewing history never checks anything out: committed versions are read straight from Git's object store, and external diff and textconv programs are never run. In a partial clone, versions that aren't on your Mac are reported, never downloaded.
 
-In VoiceOver, choose **Changed lines** in the rotor to move through additions and removals and hear their line numbers. If Rastro cannot read a complete Git configuration, it skips status and local diffs. The inspector can still show history and versions of files in the current commit.
+In VoiceOver, choose **Changed lines** in the rotor to move through additions and removals and hear their line numbers. Rastro skips status and local diffs if it cannot read a complete Git configuration or start the macOS process sandbox that prevents Git from launching helpers. The inspector can still show history and versions of files in the current commit.
 
 ## Keyboard
 Arrow and Return shortcuts apply while the file list has focus.

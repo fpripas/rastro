@@ -97,6 +97,28 @@ struct GitSafetyTests {
         }
     }
 
+    @Test func workingTreeSandboxPermitsTheToolAndBlocksOtherProgramsAndWrites() async throws {
+        let dir = try TemporaryDirectory()
+        // Exercise the policy independently of Git with fixed commands and a disposable directory.
+        // Rastro's Git runner never invokes a shell.
+        func run(_ script: String) async throws -> ProcessOutput {
+            let shell = URL(filePath: "/bin/bash")
+            return try await ProcessRunner.run(
+                executable: GitWorkingTreeSandbox.launcher,
+                arguments: GitWorkingTreeSandbox.arguments(executable: shell, arguments: ["-c", script]),
+                directory: dir.url,
+                environment: ["LC_ALL": "C"], outputLimit: 4096, timeout: .seconds(5)
+            )
+        }
+        let builtin = try await run("printf ready; printf unused >/dev/null")
+        #expect(builtin.exitStatus == 0)
+        #expect(String(decoding: builtin.stdout, as: UTF8.self) == "ready")
+        #expect(try await run("exec /usr/bin/true").exitStatus != 0)
+        #expect(try await run("/usr/bin/true; exit $?").exitStatus != 0)
+        #expect(try await run("printf marker > marker.txt").exitStatus != 0)
+        #expect(!FileManager.default.fileExists(atPath: dir.url.appending(path: "marker.txt").pathKey))
+    }
+
     @Test func neverUsesTheDeveloperToolsStub() {
         for developerDirectory in [nil, "/", "/usr/..", "/Applications/Xcode.app/Contents/Developer", "relative/path"] {
             let paths = GitExecutable.candidatePaths(developerDirectory: developerDirectory)
