@@ -201,7 +201,11 @@ final class MarkdownTextBlock: NSTextBlock {
                 NSBezierPath(roundedRect: frame, xRadius: cornerRadius, yRadius: cornerRadius).fill()
             }
         }
-        super.drawBackground(withFrame: frameRect, in: controlView, characterRange: charRange, layoutManager: layoutManager)
+        // The view is optional in the macOS 27 SDK and required in earlier ones; text is always
+        // drawn in one here, so unwrapping it builds with both.
+        if let controlView {
+            super.drawBackground(withFrame: frameRect, in: controlView, characterRange: charRange, layoutManager: layoutManager)
+        }
     }
 
     override func copy(with zone: NSZone? = nil) -> Any {
