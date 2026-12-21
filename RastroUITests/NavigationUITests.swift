@@ -1,3 +1,6 @@
+import AppKit
+import ScreenCaptureKit
+import UniformTypeIdentifiers
 import XCTest
 
 /// Drives the real app against a generated fixture folder (never user data).
@@ -35,11 +38,46 @@ final class NavigationUITests: XCTestCase {
         XCTAssertEqual(app.windows.firstMatch.title, name, file: file, line: line)
     }
 
-    private func screenshot(_ name: String) {
-        let attachment = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
-        attachment.name = name
-        attachment.lifetime = .keepAlways
-        add(attachment)
+    private func attachScreenshot(_ name: String) async {
+        // Diagnostics must not interrupt the assertions if screen capture is unavailable.
+        guard CGPreflightScreenCaptureAccess() else {
+            XCTContext.runActivity(named: "\(name): screen capture permission unavailable") { _ in }
+            return
+        }
+        do {
+            let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
+            guard let window = content.windows.first(where: {
+                $0.owningApplication?.bundleIdentifier == "io.github.fpripas.Rastro" &&
+                    $0.title == dir.url.lastPathComponent
+            }) else {
+                XCTContext.runActivity(named: "\(name): fixture window unavailable for capture") { _ in }
+                return
+            }
+            // Capture the fixture window independently of its position and display.
+            let filter = SCContentFilter(desktopIndependentWindow: window)
+            let scale = CGFloat(filter.pointPixelScale)
+            guard let width = Int(exactly: (filter.contentRect.width * scale).rounded(.up)),
+                  let height = Int(exactly: (filter.contentRect.height * scale).rounded(.up)),
+                  width > 0, height > 0 else {
+                XCTContext.runActivity(named: "\(name): invalid fixture window size for capture") { _ in }
+                return
+            }
+            let config = SCStreamConfiguration()
+            config.width = width
+            config.height = height
+            config.ignoreShadowsSingleWindow = true
+            let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+            guard let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else {
+                XCTContext.runActivity(named: "\(name): could not encode screenshot") { _ in }
+                return
+            }
+            let attachment = XCTAttachment(data: png, uniformTypeIdentifier: UTType.png.identifier)
+            attachment.name = name
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        } catch {
+            XCTContext.runActivity(named: "\(name): screenshot unavailable (\(error.localizedDescription))") { _ in }
+        }
     }
 
     /// Types text into `element`. Under the U.S. International – PC layout XCUITest's `typeText`
@@ -72,28 +110,28 @@ final class NavigationUITests: XCTestCase {
         XCTAssertTrue(item("README.md").waitForExistence(timeout: 10), "fixture folder listed")
     }
 
-    func testKeyboardBrowsingAndPreviews() throws {
+    func testKeyboardBrowsingAndPreviews() async throws {
         launch()
         XCTAssertFalse(item(".env").exists, "hidden files are off by default")
-        screenshot("01 folder")
+        await attachScreenshot("01 folder")
 
         // Type-select, preview on selection, focus stays in navigation.
         typeSelect("notes")
         XCTAssertTrue(app.textViews.firstMatch.waitForExistence(timeout: 5))
         XCTAssertTrue((app.textViews.firstMatch.value as? String ?? "").hasPrefix("Line one"))
-        screenshot("02 text")
+        await attachScreenshot("02 text")
 
         typeSelect("README")
         XCTAssertTrue(text("Fixture Title").waitForExistence(timeout: 5), "rendered Markdown heading")
-        screenshot("03 markdown")
+        await attachScreenshot("03 markdown")
 
         typeSelect("image")
         XCTAssertTrue(text("320 × 200 px").waitForExistence(timeout: 5))
-        screenshot("04 image")
+        await attachScreenshot("04 image")
 
         typeSelect("document")
         XCTAssertTrue(text("Page 1 of 3").waitForExistence(timeout: 5))
-        screenshot("05 pdf")
+        await attachScreenshot("05 pdf")
 
         typeSelect("blob")
         XCTAssertTrue(text("Binary File").waitForExistence(timeout: 5))
