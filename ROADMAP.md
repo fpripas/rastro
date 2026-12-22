@@ -1,6 +1,6 @@
 # Rastro — Roadmap
 
-The current release is v0.2.0, which includes the M4 reading and navigation work. [GitHub Releases](https://github.com/fpripas/rastro/releases)
+The M4 reading and navigation work shipped in v0.2.0. [Latest GitHub release](https://github.com/fpripas/rastro/releases/latest) · [Release notes](docs/releases)
 
 ## M0 — Foundation (done)
 - Establish product spec, architecture, contributor instructions and licensing.

@@ -54,6 +54,39 @@ struct BrowserModelPreviewTests {
         })
     }
 
+    @Test(arguments: [true, false])
+    func oversizedImageRefreshesAfterReplacement(exceedsByteLimit: Bool) async throws {
+        let smaller = FixtureFactory.png(width: 8, height: 6)
+        let larger = FixtureFactory.png(width: 320, height: 200)
+        let url = try dir.file("replacement.png", data: larger)
+        var limits = PreviewLoader.Limits.standard
+        let expected: UnavailablePreview.Reason
+        if exceedsByteLimit {
+            limits.imageBytes = Int64(smaller.count)
+            expected = .tooLarge(limit: limits.imageBytes)
+        } else {
+            limits.imageSourcePixels = 8 * 6
+            expected = .tooManyPixels(limit: limits.imageSourcePixels)
+        }
+        let configured = limits
+        let model = makeModel { PreviewLoader.load($0, limits: configured) }
+        model.select(url)
+        try #require(await waitUntil {
+            if case .loaded(.unavailable(let preview)) = model.preview { return preview.reason == expected }
+            return false
+        })
+
+        try smaller.write(to: url, options: .atomic)
+
+        #expect(await waitUntil {
+            if case .loaded(.image(let preview)) = model.preview {
+                return preview.image.pixelWidth == 8 && preview.image.pixelHeight == 6
+            }
+            return false
+        })
+        #expect(model.selection == url)
+    }
+
     @Test func viewMenuZoomActsOnTextPreviewsOnly() async throws {
         let model = makeModel()
         #expect(await waitUntil { model.metadata != nil })

@@ -10,6 +10,14 @@ enum TextDecoder {
     /// Bytes inspected to decide whether a file is binary.
     static let sniffLength = 8 * 1024
 
+    // UTF-32 LE starts with the same two bytes as UTF-16 LE, so match it first.
+    private static let wideEncodings: [(mark: [UInt8], encoding: String.Encoding, name: String)] = [
+        ([0xFF, 0xFE, 0x00, 0x00], .utf32LittleEndian, "UTF-32 LE"),
+        ([0x00, 0x00, 0xFE, 0xFF], .utf32BigEndian, "UTF-32 BE"),
+        ([0xFF, 0xFE], .utf16LittleEndian, "UTF-16 LE"),
+        ([0xFE, 0xFF], .utf16BigEndian, "UTF-16 BE"),
+    ]
+
     static func looksBinary(_ data: Data) -> Bool {
         let sample = data.prefix(sniffLength)
         guard !sample.isEmpty else { return false }
@@ -21,23 +29,25 @@ enum TextDecoder {
         return control * 10 > sample.count
     }
 
+    /// A bounded sample can contain NULs because it is wide Unicode text. The full read
+    /// still has to decode successfully.
+    static func sniffIsBinary(_ data: Data) -> Bool {
+        looksBinary(data) && !wideEncodings.contains { data.starts(with: $0.mark) }
+    }
+
     /// Returns nil for binary data. `isTruncated` allows an incomplete trailing character.
     static func decode(_ data: Data, isTruncated: Bool = false) -> Decoded? {
         let head = [UInt8](data.prefix(4))
         if head.starts(with: [0xEF, 0xBB, 0xBF]), let text = utf8(data.dropFirst(3), isTruncated: isTruncated) {
             return Decoded(text: text, encodingName: "UTF-8 (BOM)")
         }
-        if head.starts(with: [0xFF, 0xFE, 0x00, 0x00]), let text = wide(data.dropFirst(4), .utf32LittleEndian, unit: 4) {
-            return Decoded(text: text, encodingName: "UTF-32 LE")
-        }
-        if head.starts(with: [0x00, 0x00, 0xFE, 0xFF]), let text = wide(data.dropFirst(4), .utf32BigEndian, unit: 4) {
-            return Decoded(text: text, encodingName: "UTF-32 BE")
-        }
-        if head.starts(with: [0xFF, 0xFE]), let text = wide(data.dropFirst(2), .utf16LittleEndian, unit: 2) {
-            return Decoded(text: text, encodingName: "UTF-16 LE")
-        }
-        if head.starts(with: [0xFE, 0xFF]), let text = wide(data.dropFirst(2), .utf16BigEndian, unit: 2) {
-            return Decoded(text: text, encodingName: "UTF-16 BE")
+        for format in wideEncodings where head.starts(with: format.mark) {
+            let unit = format.mark.count
+            let payload = data.dropFirst(unit)
+            let usable = payload.prefix(payload.count - payload.count % unit)
+            if let text = String(data: usable, encoding: format.encoding) {
+                return Decoded(text: text, encodingName: format.name)
+            }
         }
         if looksBinary(data) { return nil }
         if let text = utf8(data, isTruncated: isTruncated) {
@@ -60,11 +70,6 @@ enum TextDecoder {
             if let text = String(data: data.dropLast(drop), encoding: .utf8) { return text }
         }
         return nil
-    }
-
-    private static func wide(_ data: Data, _ encoding: String.Encoding, unit: Int) -> String? {
-        let usable = data.prefix(data.count - data.count % unit)
-        return String(data: usable, encoding: encoding)
     }
 
     /// UTF-16 offsets where each line starts. CRLF, LF and lone CR each end a line,

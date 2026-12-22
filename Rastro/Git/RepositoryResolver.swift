@@ -43,12 +43,13 @@ enum RepositoryResolution: Sendable, Equatable {
 /// Finds the nearest working tree for an item with `git rev-parse`, which handles `.git` files,
 /// linked worktrees, submodules and nested repositories exactly as Git itself does.
 enum RepositoryResolver {
+    private static let pathOptions = ["--git-dir", "--git-common-dir", "--show-toplevel", "--show-prefix", "--show-superproject-working-tree"]
+
     static let command = GitCommand(
         arguments: [
             "rev-parse", "--is-inside-git-dir", "--is-inside-work-tree", "--is-bare-repository",
-            "--path-format=absolute", "--git-dir", "--git-common-dir", "--show-toplevel", "--show-prefix",
-            "--show-superproject-working-tree",
-        ],
+            "--path-format=absolute",
+        ] + pathOptions,
         outputLimit: 64 * 1024,
         timeout: .seconds(5)
     )
@@ -67,30 +68,71 @@ enum RepositoryResolver {
     static func resolve(_ url: URL, runner: GitRunner) async throws(GitError) -> RepositoryResolution {
         let (folder, isItem) = startingFolder(for: url)
         let output = try await runner.run(command, in: folder)
-        return parse(output, folder: folder, item: url, itemIsFolder: isItem)
+        if let resolution = parse(output, folder: folder, item: url, itemIsFolder: isItem) { return resolution }
+
+        // Combined output can't distinguish an embedded LF from the optional superproject line.
+        // On that uncommon path, query each field on its own and remove only Git's terminator.
+        var paths: [String] = []
+        for option in pathOptions {
+            let query = GitCommand(arguments: ["rev-parse", "--path-format=absolute", option],
+                                   outputLimit: command.outputLimit, timeout: command.timeout)
+            let result = try await runner.run(query, in: folder)
+            guard result.exitStatus == 0, !result.isTruncated else { return .failed(result.errorSummary) }
+            if result.stdout.isEmpty, option == "--show-superproject-working-tree" {
+                paths.append("")
+            } else {
+                guard result.stdout.last == 0x0A, let path = String(data: result.stdout.dropLast(), encoding: .utf8) else {
+                    return unexpectedOutput
+                }
+                paths.append(path)
+            }
+        }
+        // A repository can change between checks. Reject mixed results if they no longer
+        // reproduce the original output.
+        let reportedPaths = paths.last == "" ? paths.dropLast() : paths[...]
+        let reconstructed = "false\ntrue\nfalse\n" + reportedPaths.joined(separator: "\n") + "\n"
+        guard output.stdout == Data(reconstructed.utf8) else { return unexpectedOutput }
+        return location(paths, folder: folder, item: url, itemIsFolder: isItem)
     }
 
-    static func parse(_ output: GitOutput, folder: URL, item: URL, itemIsFolder: Bool) -> RepositoryResolution {
-        var lines = output.text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
-        if lines.last == "" { lines.removeLast() }
-
-        guard output.succeeded else {
-            if lines.first == "true" { return .gitDirectory }
+    /// Returns nil when the path fields need to be queried separately.
+    static func parse(_ output: GitOutput, folder: URL, item: URL, itemIsFolder: Bool) -> RepositoryResolution? {
+        let lines = output.stdout.split(separator: 0x0A, omittingEmptySubsequences: false)
+        let trueValue = Data("true".utf8)
+        let falseValue = Data("false".utf8)
+        guard !output.isTruncated else { return unexpectedOutput }
+        guard output.exitStatus == 0 else {
+            if lines.first == trueValue { return .gitDirectory }
             if output.stderr.contains("dubious ownership") { return .untrusted }
             if output.stderr.contains("not a git repository (or any") { return .outside }
             return .failed(output.errorSummary)
         }
-        guard lines.count >= 7 else { return .failed(String(localized: "Unexpected output from git rev-parse.")) }
-        if lines[0] == "true" || lines[2] == "true" { return .gitDirectory }
-        guard lines[1] == "true" else { return .outside }
+        guard lines.count >= 8, lines.last?.isEmpty == true,
+              lines.prefix(3).allSatisfy({ $0 == trueValue || $0 == falseValue }) else { return unexpectedOutput }
+        if lines[0] == trueValue || lines[2] == trueValue { return .gitDirectory }
+        guard lines[1] == trueValue else { return .outside }
+        guard lines.count == 8 else { return nil }
+        let paths = lines.dropFirst(3).dropLast().compactMap { String(data: $0, encoding: .utf8) }
+        guard paths.count == 4 else { return unexpectedOutput }
+        return location(paths, folder: folder, item: item, itemIsFolder: itemIsFolder)
+    }
 
-        let topLevel = lines[5]
-        let prefix = lines[6]
-        let superproject = lines.count > 7 && !lines[7].isEmpty ? URL(filePath: lines[7], directoryHint: .isDirectory) : nil
+    private static var unexpectedOutput: RepositoryResolution {
+        .failed(String(localized: "Unexpected output from git rev-parse."))
+    }
+
+    private static func location(_ paths: [String], folder: URL, item: URL, itemIsFolder: Bool) -> RepositoryResolution {
+        let topLevel = paths[2]
+        let prefix = paths[3]
+        let superprojectPath = paths.count == 5 ? paths[4] : ""
+        guard paths.prefix(3).allSatisfy({ $0.hasPrefix("/") }),
+              prefix.isEmpty || prefix.hasSuffix("/"),
+              superprojectPath.isEmpty || superprojectPath.hasPrefix("/") else { return unexpectedOutput }
+        let superproject = superprojectPath.isEmpty ? nil : URL(filePath: superprojectPath, directoryHint: .isDirectory)
         let repository = GitRepository(
             rootURL: logicalRoot(folder: folder, prefix: prefix, topLevel: topLevel),
-            gitDirectory: URL(filePath: lines[3], directoryHint: .isDirectory),
-            commonDirectory: URL(filePath: lines[4], directoryHint: .isDirectory),
+            gitDirectory: URL(filePath: paths[0], directoryHint: .isDirectory),
+            commonDirectory: URL(filePath: paths[1], directoryHint: .isDirectory),
             superprojectURL: superproject
         )
         let path = relativePath(prefix: prefix, item: item, itemIsFolder: itemIsFolder)

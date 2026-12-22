@@ -38,6 +38,29 @@ struct PreviewLoaderTests {
         #expect(text.text.hasPrefix("all:"))
     }
 
+    @Test(arguments: [
+        (String.Encoding.utf16LittleEndian, Data([0xFF, 0xFE]), "UTF-16 LE"),
+        (.utf16BigEndian, Data([0xFE, 0xFF]), "UTF-16 BE"),
+        (.utf32LittleEndian, Data([0xFF, 0xFE, 0x00, 0x00]), "UTF-32 LE"),
+        (.utf32BigEndian, Data([0x00, 0x00, 0xFE, 0xFF]), "UTF-32 BE"),
+    ])
+    func largeExtensionlessUnicodeTextIsSniffed(encoding: String.Encoding, mark: Data, expectedEncoding: String) throws {
+        let source = String(repeating: "Coast survey café 🌊\n", count: 8_000)
+        let data = mark + (try #require(source.data(using: encoding)))
+        try #require(data.count > PreviewLoader.Limits.standard.sniffBytes)
+        try dir.file("observations", data: data)
+
+        guard case .text(let preview) = load("observations") else { Issue.record("Expected a text preview"); return }
+        #expect(preview.text == source)
+        #expect(preview.encodingName == expectedEncoding)
+    }
+
+    @Test func aLargeExtensionlessBinaryStillGetsTheBinaryFallback() throws {
+        let size = PreviewLoader.Limits.standard.sniffBytes + 1
+        try dir.file("binaryData", data: Data(repeating: 0, count: size))
+        #expect(reason(load("binaryData")) == .binary)
+    }
+
     @Test func legacyEncodingIsDecodedNotChanged() {
         guard case .text(let text) = load("latin1.txt") else { Issue.record("expected text"); return }
         #expect(text.text == "café\n")
