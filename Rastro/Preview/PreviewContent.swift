@@ -161,7 +161,11 @@ enum PreviewContent: Sendable {
     var isObservableFile: Bool {
         switch self {
         case .markdown, .text, .image, .pdf: true
-        case .unavailable(let value): value.reason == .binary || value.reason == .undecodable || value.reason == .unsupportedType
+        case .unavailable(let value):
+            switch value.reason {
+            case .binary, .undecodable, .unsupportedType, .tooLarge, .tooManyPixels: true
+            default: false
+            }
         case .directory: false
         }
     }

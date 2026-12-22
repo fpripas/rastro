@@ -105,7 +105,7 @@ enum PreviewLoader {
                 let route = PreviewRouter.kind(for: target, contentType: values.contentType)
                 if route == .sniff, let size, size > limits.sniffBytes {
                     let head = try SafeFileReader.read(target, limit: limits.sniffBytes)
-                    if TextDecoder.looksBinary(head.data) { return unavailable(.binary, kind: kind, size: size) }
+                    if TextDecoder.sniffIsBinary(head.data) { return unavailable(.binary, kind: kind, size: size) }
                 }
                 let result = try SafeFileReader.read(target, limit: limits.textBytes)
                 try Task.checkCancellation()

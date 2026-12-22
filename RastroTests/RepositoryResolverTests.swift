@@ -60,6 +60,39 @@ struct RepositoryResolverTests {
         #expect(try await resolve(dir.url.appending(path: "bare.git"), fixture) == .gitDirectory)
     }
 
+    @Test func preservesNewlinesInRepositoryFoldersAndRelativePaths() async throws {
+        let fixture = try await GitFixture.make()
+        let dir = try TemporaryDirectory()
+        let folderName = "first\r\nsecond"
+        let fileName = "\nnotes.txt\n"
+        let relativePath = folderName + "/" + fileName
+        let repo = try fixture.makeRepository(at: dir.url.appending(path: "repo\nroot\n"), files: [relativePath: "notes\n"])
+
+        let root = try await location(repo, fixture)
+        #expect(root.relativePath == ".")
+        #expect(root.repository.rootURL.pathKey == repo.pathKey)
+        #expect(root.repository.gitDirectory.pathKey == PathFormatting.physicalPath(repo.appending(path: ".git").pathKey))
+        #expect(root.repository.commonDirectory == root.repository.gitDirectory)
+        #expect(root.repository.superprojectURL == nil)
+
+        let folder = try await location(repo.appending(path: folderName), fixture)
+        #expect(folder.relativePath == folderName)
+        let file = try await location(repo.appending(path: relativePath), fixture)
+        #expect(file.relativePath == relativePath)
+        #expect(file.repository == root.repository)
+    }
+
+    @Test func disambiguatesOneNewlineInAnOtherwiseOrdinaryRepositoryPath() async throws {
+        let fixture = try await GitFixture.make()
+        let dir = try TemporaryDirectory()
+        let relativePath = "section\nname/notes.txt"
+        let repo = try fixture.makeRepository(at: dir.url.appending(path: "repo"), files: [relativePath: "notes\n"])
+
+        let file = try await location(repo.appending(path: relativePath), fixture)
+        #expect(file.relativePath == relativePath)
+        #expect(file.repository.superprojectURL == nil)
+    }
+
     @Test func nestedRepositoryWins() async throws {
         let fixture = try await GitFixture.make()
         let dir = try TemporaryDirectory()
@@ -76,29 +109,32 @@ struct RepositoryResolverTests {
         #expect(outerFolder.relativePath == "vendor")
     }
 
-    @Test func linkedWorktree() async throws {
+    @Test(arguments: ["linked", "linked\ncheckout"])
+    func linkedWorktree(name: String) async throws {
         let fixture = try await GitFixture.make()
         let dir = try TemporaryDirectory()
         let main = try fixture.makeRepository(at: dir.url.appending(path: "main"), files: ["file.txt": "f\n"])
-        try fixture.run(["worktree", "add", "-q", "-b", "feature", "../linked"], in: main)
+        try fixture.run(["worktree", "add", "-q", "-b", "feature", "../" + name], in: main)
 
-        let linked = try await location(dir.url.appending(path: "linked/file.txt"), fixture)
+        let linkedURL = dir.url.appending(path: name)
+        let linked = try await location(linkedURL.appending(path: "file.txt"), fixture)
         #expect(linked.relativePath == "file.txt")
-        #expect(linked.repository.rootURL.pathKey == dir.url.appending(path: "linked").pathKey)
+        #expect(linked.repository.rootURL.pathKey == linkedURL.pathKey)
         #expect(linked.repository.isLinkedWorktree)
         // Git reports the main worktree by its physical path.
         #expect(linked.repository.mainWorktreeURL?.pathKey == PathFormatting.physicalPath(main.pathKey))
 
         let primary = try await location(main.appending(path: "file.txt"), fixture)
         #expect(!primary.repository.isLinkedWorktree)
-        #expect(GitRootMarker.isRepositoryRoot(folderPath: dir.url.appending(path: "linked").pathKey), ".git file counts")
+        #expect(GitRootMarker.isRepositoryRoot(folderPath: linkedURL.pathKey), ".git file counts")
     }
 
-    @Test func submoduleKnowsItsSuperproject() async throws {
+    @Test(arguments: ["app", "app\nroot"])
+    func submoduleKnowsItsSuperproject(name: String) async throws {
         let fixture = try await GitFixture.make()
         let dir = try TemporaryDirectory()
         let library = try fixture.makeRepository(at: dir.url.appending(path: "library"), files: ["lib.txt": "l\n"])
-        let app = try fixture.makeRepository(at: dir.url.appending(path: "app"), files: ["app.txt": "a\n"])
+        let app = try fixture.makeRepository(at: dir.url.appending(path: name), files: ["app.txt": "a\n"])
         try fixture.run(["submodule", "add", "-q", library.path(percentEncoded: false), "deps/library"], in: app)
 
         let inside = try await location(app.appending(path: "deps/library/lib.txt"), fixture)
@@ -147,12 +183,12 @@ struct RepositoryResolverTests {
 
     @Test func parsesRevParseOutput() {
         let folder = URL(filePath: "/nonexistent/repo/src")
-        func parse(_ stdout: String, status: Int32 = 0, stderr: String = "") -> RepositoryResolution {
-            RepositoryResolver.parse(GitOutput(stdout: Data(stdout.utf8), stderr: stderr, exitStatus: status, isTruncated: false),
+        func parse(_ stdout: String, status: Int32 = 0, stderr: String = "", isTruncated: Bool = false) -> RepositoryResolution? {
+            RepositoryResolver.parse(GitOutput(stdout: Data(stdout.utf8), stderr: stderr, exitStatus: status, isTruncated: isTruncated),
                                      folder: folder, item: folder.appending(path: "main.swift"), itemIsFolder: false)
         }
         let inside = parse("false\ntrue\nfalse\n/nonexistent/repo/.git\n/nonexistent/repo/.git\n/nonexistent/repo\nsrc/\n")
-        guard case .inside(let location) = inside else {
+        guard case .inside(let location)? = inside else {
             Issue.record("Expected a repository, got \(inside)")
             return
         }
@@ -165,5 +201,8 @@ struct RepositoryResolverTests {
         #expect(parse("", status: 128, stderr: "fatal: detected dubious ownership in repository at '/r'\n") == .untrusted)
         #expect(parse("", status: 128, stderr: "fatal: unknown repository extension found:\n") == .failed("unknown repository extension found:"))
         #expect(parse("false\ntrue\n") == .failed("Unexpected output from git rev-parse."))
+        let complete = "false\ntrue\nfalse\n/nonexistent/repo/.git\n/nonexistent/repo/.git\n/nonexistent/repo\nsrc/\n"
+        #expect(parse(complete, isTruncated: true) == .failed("Unexpected output from git rev-parse."))
+        #expect(parse(complete + "/nonexistent/superproject\n") == nil, "Ambiguous path fields need separate lookups")
     }
 }
