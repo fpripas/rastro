@@ -49,23 +49,30 @@ enum FileActions {
         return name.hasSuffix(".app") ? String(name.dropLast(4)) : name
     }
 
-    static func icon(of app: URL) -> NSImage {
-        let icon = NSWorkspace.shared.icon(forFile: app.path(percentEncoded: false))
+    nonisolated static func icon(of app: URL) -> NSImage {
+        let icon = NSWorkspace.shared.icon(forFile: app.path(percentEncoded: false)).copy() as! NSImage
         icon.size = NSSize(width: 16, height: 16)
         return icon
     }
 
-    /// Menu items for Open With: the default app first, marked as such, then the others.
-    static func openWithItems(for url: URL, applications: OpenWithApplications) -> [NSMenuItem] {
-        var items: [NSMenuItem] = []
+    struct OpenWithEntry: Sendable {
+        let app: URL
+        let title: String
+        let icon: NSImage
+        let isDefault: Bool
+    }
+
+    /// Resolve display names and icons with the application lookup, before updating the menu.
+    nonisolated static func openWithEntries(for applications: OpenWithApplications) -> [OpenWithEntry] {
+        var entries: [OpenWithEntry] = []
         if let app = applications.defaultApp {
-            items.append(OpenWithMenuItem(url: url, app: app, title: String(localized: "\(name(of: app)) (default)")))
-            if !applications.others.isEmpty { items.append(.separator()) }
+            entries.append(OpenWithEntry(app: app, title: String(localized: "\(name(of: app)) (default)"), icon: icon(of: app), isDefault: true))
         }
         for app in applications.others {
-            items.append(OpenWithMenuItem(url: url, app: app, title: name(of: app)))
+            guard !Task.isCancelled else { return [] }
+            entries.append(OpenWithEntry(app: app, title: name(of: app), icon: icon(of: app), isDefault: false))
         }
-        return items
+        return entries
     }
 }
 
@@ -75,12 +82,12 @@ final class OpenWithMenuItem: NSMenuItem {
     let documentURL: URL
     let appURL: URL
 
-    init(url: URL, app: URL, title: String) {
+    init(url: URL, entry: FileActions.OpenWithEntry) {
         documentURL = url
-        appURL = app
-        super.init(title: title, action: #selector(open(_:)), keyEquivalent: "")
+        appURL = entry.app
+        super.init(title: entry.title, action: #selector(open(_:)), keyEquivalent: "")
         target = self
-        image = FileActions.icon(of: app)
+        image = entry.icon
     }
 
     required init(coder: NSCoder) { fatalError("init(coder:) is not used") }

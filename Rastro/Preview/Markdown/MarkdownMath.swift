@@ -63,7 +63,20 @@ struct MarkdownMathExtraction: Sendable {
                     while probe + run < chars.count, chars[probe + run] == fenceChar { run += 1 }
                     if run >= 3 {
                         if let open = fence {
-                            if open.marker == fenceChar && run >= open.length { fence = nil }
+                            if open.marker == fenceChar, run >= open.length {
+                                var end = probe + run
+                                while end < chars.count, chars[end] == " " || chars[end] == "\t" || chars[end] == "\r" {
+                                    end += 1
+                                }
+                                if end == chars.count || chars[end] == "\n" {
+                                    // Copy the entire closing line before resuming inline scanning.
+                                    if end < chars.count { end += 1 }
+                                    output.append(contentsOf: chars[index..<end])
+                                    index = end
+                                    fence = nil
+                                    continue
+                                }
+                            }
                         } else {
                             fence = (fenceChar, run)
                         }

@@ -569,13 +569,14 @@ final class BrowserModel: FileTreeControllerDelegate {
         let current = generation
         revisionTask = Task.detached(priority: .userInitiated) { [weak self] in
             let content = await loadRevision(request)
-            guard !Task.isCancelled else { return }
             await self?.applyRevision(content, for: request, generation: current)
         }
     }
 
     private func applyRevision(_ content: GitRevisionContent, for request: GitRevisionRequest, generation: Int) {
-        guard generation == self.generation, revision?.request == request else { return }
+        // Refreshing the selected file only invalidates diffs of its working copy.
+        guard !Task.isCancelled, revision?.request == request else { return }
+        if request.isLocalChanges, generation != self.generation { return }
         revision = RevisionState(request: request, content: content)
     }
 
