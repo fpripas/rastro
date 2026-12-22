@@ -97,4 +97,20 @@ struct FileActionsTests {
         let item = try #require(submenu.items.first as? OpenWithMenuItem)
         #expect(item.documentURL == second)
     }
+
+    @Test func openWithPopulatesInTheMenuTrackingRunLoop() throws {
+        let file = dir.url.appending(path: "notes.txt")
+        let app = dir.url.appending(path: "Example.app")
+        let tree = FileTreeController(loadApplications: { _ in OpenWithApplications(defaultApp: app, others: []) })
+        let menu = try #require(tree.outlineView.menu)
+        tree.updateContextMenu(menu, for: file)
+        let submenu = try #require(menu.item(withTitle: "Open With")?.submenu)
+
+        let deadline = Date(timeIntervalSinceNow: 5)
+        while !(submenu.items.first is OpenWithMenuItem), Date() < deadline {
+            _ = RunLoop.main.run(mode: .eventTracking, before: min(deadline, Date(timeIntervalSinceNow: 0.02)))
+        }
+        let item = try #require(submenu.items.first as? OpenWithMenuItem)
+        #expect(item.documentURL == file)
+    }
 }

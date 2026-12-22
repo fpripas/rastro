@@ -32,6 +32,7 @@ final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineView
     private var watchers: [String: FileSystemWatcher] = [:]
     private var refreshTasks: [String: Task<Void, Never>] = [:]
     private var openWithTask: Task<Void, Never>?
+    private var openWithGeneration = 0
     private let readDirectory: @Sendable (URL) throws(DirectoryReadError) -> [FileItem]
     private let loadApplications: @Sendable (URL) -> OpenWithApplications
     static let maximumWatchers = 512
@@ -621,14 +622,18 @@ extension FileTreeController {
     }
 
     func menuDidClose(_ menu: NSMenu) {
+        cancelOpenWithLookup()
+    }
+
+    private func cancelOpenWithLookup() {
+        openWithGeneration &+= 1
         openWithTask?.cancel()
         openWithTask = nil
     }
 
     /// Build the menu immediately. Launch Services and file metadata can take time on slow volumes.
     func updateContextMenu(_ menu: NSMenu, for url: URL?) {
-        openWithTask?.cancel()
-        openWithTask = nil
+        cancelOpenWithLookup()
         menu.removeAllItems()
         guard let url else { return }
         let reveal = NSMenuItem(title: String(localized: "Reveal in Finder"), action: #selector(revealClicked(_:)), keyEquivalent: "")
@@ -649,25 +654,27 @@ extension FileTreeController {
         menu.addItem(copy)
 
         let loadApplications = loadApplications
-        openWithTask = Task { [weak openWith] in
-            let lookup = Task.detached(priority: .userInitiated) { () -> [FileActions.OpenWithEntry] in
-                guard !Task.isCancelled else { return [] }
-                let applications = loadApplications(url)
-                guard !Task.isCancelled else { return [] }
-                return FileActions.openWithEntries(for: applications)
-            }
-            let entries = await withTaskCancellationHandler {
-                await lookup.value
-            } onCancel: {
-                lookup.cancel()
-            }
-            guard !Task.isCancelled, let openWith, let submenu = openWith.submenu else { return }
+        let generation = openWithGeneration
+        let apply: @MainActor @Sendable ([FileActions.OpenWithEntry]) -> Void = { [weak self, weak openWith] entries in
+            guard let self, self.openWithGeneration == generation, let openWith, let submenu = openWith.submenu else { return }
+            self.openWithTask = nil
             submenu.removeAllItems()
             for entry in entries {
                 submenu.addItem(OpenWithMenuItem(url: url, entry: entry))
                 if entry.isDefault, entries.count > 1 { submenu.addItem(.separator()) }
             }
             openWith.isEnabled = !entries.isEmpty
+        }
+        openWithTask = Task.detached(priority: .userInitiated) {
+            guard !Task.isCancelled else { return }
+            let applications = loadApplications(url)
+            guard !Task.isCancelled else { return }
+            let entries = FileActions.openWithEntries(for: applications)
+            guard !Task.isCancelled else { return }
+            // A menu can track events in a nested run loop while main actor tasks are deferred.
+            RunLoop.main.perform(inModes: [.default, .eventTracking]) {
+                MainActor.assumeIsolated { apply(entries) }
+            }
         }
     }
 
