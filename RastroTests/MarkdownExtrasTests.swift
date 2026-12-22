@@ -19,6 +19,28 @@ struct MarkdownMathTests {
         }
     }
 
+    @Test func mathBetweenBacktickFencesRendersAndCodeStaysLiteral() {
+        let source = [
+            "```sh", "echo ready", "```", "$x$",
+            "```swift", #"let price = "$y$""#, "```",
+        ].joined(separator: "\n")
+        let math = MarkdownMathExtraction.extract(source)
+        #expect(math.formulas == [.init(source: "x", isDisplay: false)])
+        #expect(math.source == source.replacingOccurrences(of: "\n$x$\n", with: "\n`\(math.token)0`\n"))
+    }
+
+    @Test(arguments: ["```", "~~~"])
+    func aClosingFenceRequiresACompleteLine(_ fence: String) {
+        let source = [
+            fence, fence + " still code", "$inside$", "   " + fence + String(fence.prefix(1)) + " \t",
+            "$outside$",
+        ].joined(separator: "\r\n")
+        let math = MarkdownMathExtraction.extract(source)
+        #expect(math.formulas == [.init(source: "outside", isDisplay: false)])
+        #expect(math.source.hasSuffix("\r\n`\(math.token)0`"))
+        #expect(math.source.contains(fence + " still code\r\n$inside$"))
+    }
+
     @Test func backtickMathAndUnderscoresSurviveMarkdown() throws {
         let document = MarkdownDocument.parse("Value $`a_1 * b_2`$ and $x_1 * y_2$.", baseURL: URL(filePath: "/tmp/m.md"))
         guard case .paragraph(let inline) = document.blocks.first else { Issue.record("expected paragraph"); return }

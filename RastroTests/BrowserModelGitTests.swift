@@ -80,8 +80,8 @@ struct BrowserModelGitTests {
         #expect(!model.canCopyGitRelativePath)
     }
 
-    nonisolated private static func trackedSummary(path: String, status: GitFileState) -> GitState {
-        guard case .repository(var summary) = summary(root: "/repo", path: path) else { return .none }
+    nonisolated private static func trackedSummary(root: String = "/repo", path: String, status: GitFileState) -> GitState {
+        guard case .repository(var summary) = summary(root: root, path: path) else { return .none }
         summary.branch = GitBranch(head: .branch("main"), commit: String(repeating: "f", count: 40))
         summary.status = .file(status)
         return .repository(summary)
@@ -178,6 +178,47 @@ struct BrowserModelGitTests {
         if case .repository(let summary) = model.git {
             #expect(summary.branch?.head == .branch("main"))
         }
+    }
+
+    @Test func committedRevisionFinishesWhenTheWorkingCopyRefreshes() async throws {
+        let dir = try TemporaryDirectory()
+        let file = try dir.file("tracked.txt", "Original\n")
+        let (response, complete) = AsyncStream<Void>.makeStream()
+        defer { complete.finish() }
+        let revisionStarted = Locked(false)
+        let commit = try #require(Self.commits(1, path: file.lastPathComponent).first)
+        let root = dir.url.pathKey
+        let model = BrowserModel(
+            defaults: defaults, homeURL: dir.url, initialScope: .folder(dir.url), discoversLocations: false,
+            loadGit: { url in Self.trackedSummary(root: root, path: url.lastPathComponent, status: .unmodified) },
+            loadHistory: { _ in .success(GitHistoryPage(commits: [commit], hasMore: false, followsRenames: true)) },
+            loadRevision: { _ in
+                revisionStarted.withLock { $0 = true }
+                var pending = response.makeAsyncIterator()
+                _ = await pending.next()
+                return .diff(DiffPreview(text: "+From commit\n", isTruncated: false))
+            }
+        )
+        model.select(file)
+        try #require(await waitUntil {
+            if case .loaded(.text(let text)) = model.preview { return text.url == file && model.currentGitSummary != nil }
+            return false
+        })
+        model.showRevision(commit)
+        try #require(await waitUntil { revisionStarted.withLock { $0 } })
+
+        try Data("Working copy changed\n".utf8).write(to: file, options: .atomic)
+        try #require(await waitUntil {
+            if case .loaded(.text(let text)) = model.preview { return text.text == "Working copy changed\n" }
+            return false
+        })
+        complete.yield(())
+
+        #expect(await waitUntil {
+            if case .diff? = model.revision?.content { return true }
+            return false
+        })
+        #expect(model.revision?.request.commit == commit)
     }
 
     @Test func realRepositoryEndToEnd() async throws {

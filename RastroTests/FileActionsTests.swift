@@ -38,4 +38,63 @@ struct FileActionsTests {
         #expect(!model.canRevealInFinder)
         #expect(model.openWithApplications == .none, "a missing item has nothing to open")
     }
+
+    @Test func contextMenuShowsOtherActionsWhileLoadingOpenWith() async throws {
+        let file = dir.url.appending(path: "notes.txt")
+        let app = dir.url.appending(path: "Example.app")
+        let calledOnMain = Locked<Bool?>(nil)
+        let unblock = DispatchSemaphore(value: 0)
+        let tree = FileTreeController(loadApplications: { _ in
+            calledOnMain.withLock { $0 = Thread.isMainThread }
+            _ = unblock.wait(timeout: .now() + 5)
+            return OpenWithApplications(defaultApp: app, others: [])
+        })
+        defer { unblock.signal() }
+        let menu = try #require(tree.outlineView.menu)
+
+        tree.updateContextMenu(menu, for: file)
+
+        #expect(menu.items.contains { $0.title == "Reveal in Finder" })
+        #expect(menu.items.contains { $0.title == "Copy Absolute Path" })
+        let submenu = try #require(menu.item(withTitle: "Open With")?.submenu)
+        #expect(submenu.items.map(\.title) == ["Loading Applications…"])
+        #expect(await waitUntil { calledOnMain.withLock { $0 } != nil })
+        #expect(calledOnMain.withLock { $0 } == false)
+        unblock.signal()
+
+        #expect(await waitUntil { submenu.items.first is OpenWithMenuItem })
+        let item = try #require(submenu.items.first as? OpenWithMenuItem)
+        #expect(item.documentURL == file)
+        #expect(item.appURL == app)
+    }
+
+    @Test func rebuildingTheContextMenuCancelsThePreviousRowsLookup() async throws {
+        let first = dir.url.appending(path: "notes.txt")
+        let second = dir.url.appending(path: "README.md")
+        let app = dir.url.appending(path: "Example.app")
+        let started = Locked(false)
+        let cancelled = Locked(false)
+        let unblock = DispatchSemaphore(value: 0)
+        let tree = FileTreeController(loadApplications: { url in
+            if url == first {
+                started.withLock { $0 = true }
+                _ = unblock.wait(timeout: .now() + 5)
+                cancelled.withLock { $0 = Task.isCancelled }
+            }
+            return OpenWithApplications(defaultApp: app, others: [])
+        })
+        defer { unblock.signal() }
+        let menu = try #require(tree.outlineView.menu)
+        tree.updateContextMenu(menu, for: first)
+        try #require(await waitUntil { started.withLock { $0 } })
+
+        tree.updateContextMenu(menu, for: second)
+        unblock.signal()
+
+        #expect(await waitUntil { cancelled.withLock { $0 } })
+        let submenu = try #require(menu.item(withTitle: "Open With")?.submenu)
+        #expect(await waitUntil { submenu.items.first is OpenWithMenuItem })
+        let item = try #require(submenu.items.first as? OpenWithMenuItem)
+        #expect(item.documentURL == second)
+    }
 }
