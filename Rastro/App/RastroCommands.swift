@@ -15,6 +15,8 @@ struct RastroCommands: Commands {
                 .keyboardShortcut("r", modifiers: [.command, .option])
                 .disabled(model?.canRevealInFinder != true)
             OpenWithMenu(model: model)
+            Button(model?.isTargetPinned == true ? "Unpin Folder" : "Pin Folder") { model?.togglePin() }
+                .disabled(model?.canTogglePin != true)
         }
 
         CommandGroup(after: .pasteboard) {
@@ -83,6 +85,8 @@ struct RastroCommands: Commands {
                 .keyboardShortcut("h", modifiers: [.command, .shift])
                 .disabled(model?.isGoToFolderPresented != false)
             Button("Locations") { model?.goToLocations() }
+                .disabled(model?.isGoToFolderPresented != false)
+            Button("Pinned") { model?.goToPinned() }
                 .disabled(model?.isGoToFolderPresented != false)
             Divider()
             Button("Go to Folder…") { model?.isGoToFolderPresented = true }

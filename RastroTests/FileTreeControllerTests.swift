@@ -7,7 +7,10 @@ import Testing
 final class TreeDelegateSpy: FileTreeControllerDelegate {
     var selections: [URL?] = []
     var opened: [URL] = []
+    var pinToggles: [URL] = []
     func fileTree(_ tree: FileTreeController, didSelect url: URL?) { selections.append(url) }
+    func fileTree(_ tree: FileTreeController, didClick url: URL) {}
+    func fileTree(_ tree: FileTreeController, didTogglePinOf url: URL) { pinToggles.append(url) }
     func fileTree(_ tree: FileTreeController, didOpenFolder url: URL) { opened.append(url) }
     func fileTreeDidRequestPreviewFocus(_ tree: FileTreeController) {}
     func fileTreeDidRequestParent(_ tree: FileTreeController) {}

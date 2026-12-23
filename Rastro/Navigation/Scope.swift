@@ -1,8 +1,10 @@
 import Foundation
 
-/// What the navigation pane is rooted at: the list of Locations or one filesystem folder.
+/// What the navigation pane is rooted at: the list of Locations, the pinned folders or one
+/// filesystem folder.
 enum Scope: Hashable, Sendable {
     case locations
+    case pinned
     case folder(URL)
 
     var folderURL: URL? {
@@ -12,7 +14,7 @@ enum Scope: Hashable, Sendable {
 
     static func == (lhs: Scope, rhs: Scope) -> Bool {
         switch (lhs, rhs) {
-        case (.locations, .locations): true
+        case (.locations, .locations), (.pinned, .pinned): true
         case (.folder(let a), .folder(let b)): a.pathKey == b.pathKey
         default: false
         }
@@ -21,6 +23,7 @@ enum Scope: Hashable, Sendable {
     func hash(into hasher: inout Hasher) {
         switch self {
         case .locations: hasher.combine(0)
+        case .pinned: hasher.combine(1)
         case .folder(let url): hasher.combine(url.pathKey)
         }
     }

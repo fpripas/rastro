@@ -14,7 +14,7 @@ Rastro is designed for developers, founders, knowledge-base users and anyone exp
 
 | Navigate | Preview | Understand |
 | --- | --- | --- |
-| Browse from your last open folder or macOS Locations with mouse or keyboard; Locations and Home are always one click away. Git roots are visually distinct. | Read formatted Markdown with tables, images, math and Mermaid diagrams, and follow its links between documents. See source with syntax colors, JSON as an outline, CSV as a table, plus images, PDFs and other supported files. | Inspect repository context, per-file Git history and local diffs; copy absolute or Git-relative paths; reveal an item in Finder or open it in another app. |
+| Browse from your last open folder or macOS Locations with mouse or keyboard; Locations, Home and your pinned Git folders are always one click away. Git folders have their own icon. | Read formatted Markdown with tables, images, math and Mermaid diagrams, and follow its links between documents. See source with syntax colors, JSON as an outline, CSV as a table, plus images, PDFs and other supported files. | Inspect repository context, the commits of a folder or file and local diffs; copy absolute or Git-relative paths; reveal an item in Finder or open it in another app. |
 
 ## Screenshots
 
@@ -66,7 +66,12 @@ The status bar under the preview and inspector shows the branch (or detached com
 
 For a tracked file, the inspector lists the commits that changed it, newest first, following renames, 50 at a time. Choose a commit to see what it changed or the whole file as it was, in the middle panel; choose Local Changes to compare the working copy with the last commit. Changes show only the changed lines and a few around them, with old and new line numbers, and say how many unchanged lines are skipped in between. Press Esc or click Working Copy to go back. Viewing history never checks anything out: committed versions are read straight from Git's object store, and external diff and textconv programs are never run. In a partial clone, versions that aren't on your Mac are reported, never downloaded.
 
+For a folder in a repository, the inspector lists the commits that changed something in it; the repository's own folder lists them all. Click a commit to show or hide the files it changed inside that folder, marked A, M, D or R for added, modified, deleted or renamed. Click a file to see what the commit changed in it, in the middle panel; the file list opens its folders and selects it. The folder's commits stay in the inspector, so you can go from file to file. Click anything in the file list, even the file already selected, to go back to its own details. A file that was since deleted, moved or is hidden still shows its changes, without a selection in the file list.
+
 In VoiceOver, choose **Changed lines** in the rotor to move through additions and removals and hear their line numbers. Rastro skips status and local diffs if it cannot read a complete Git configuration or start the macOS process sandbox that prevents Git from launching helpers. The inspector can still show history and versions of files in the current commit.
+
+### Pinned folders
+Every Git folder in the file list has a pin at the right of its row. Click it to pin or unpin the folder, or use **Pin Folder** in the File menu or the row's context menu. **Pinned**, at the top of the left pane and in the Go menu, lists your pinned folders by name. Pins are kept in Rastro's own preferences; nothing is written to the folders.
 
 ## Keyboard
 Arrow and Return shortcuts apply while the file list has focus.

@@ -31,7 +31,7 @@ private struct BrowserWindow: View {
             let startPath = ProcessInfo.processInfo.environment[StartupOptions.startPathVariable]
             let scope = await StartupOptions.initialScope(startPath: startPath)
             guard !Task.isCancelled else { return }
-            model = BrowserModel(initialScope: scope, remembersFolder: startPath == nil)
+            model = BrowserModel(pins: startPath == nil ? .shared : .unsaved, initialScope: scope, remembersFolder: startPath == nil)
         }
     }
 }

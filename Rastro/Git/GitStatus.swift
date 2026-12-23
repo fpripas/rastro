@@ -34,6 +34,18 @@ enum GitChange: Sendable, Equatable {
         }
     }
 
+    /// Git's own letter for the change.
+    var letter: String {
+        switch self {
+        case .modified: "M"
+        case .added: "A"
+        case .deleted: "D"
+        case .renamed: "R"
+        case .copied: "C"
+        case .typeChanged: "T"
+        }
+    }
+
     var title: String {
         switch self {
         case .modified: String(localized: "Modified")

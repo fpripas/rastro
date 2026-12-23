@@ -55,7 +55,8 @@ private struct RevisionBar: View {
                             .font(.headline)
                             .lineLimit(1)
                             .truncationMode(.tail)
-                        Text("\(commit.shortHash) · \(commit.author) · \(commit.date.formatted(date: .abbreviated, time: .shortened))")
+                        // Opened from a folder's commits, the file may not be selected anywhere else.
+                        Text("\(model.commitFile.map { $0.lastPathComponent + " · " } ?? "")\(commit.shortHash) · \(commit.author) · \(commit.date.formatted(date: .abbreviated, time: .shortened))")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)

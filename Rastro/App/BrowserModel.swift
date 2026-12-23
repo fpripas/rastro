@@ -7,10 +7,11 @@ enum Pane: Hashable {
     case navigation, preview, inspector
 }
 
-/// The two places the navigation bar always offers.
+/// The places the navigation bar always offers.
 enum ScopeShortcut: Hashable {
     case locations
     case home
+    case pinned
 }
 
 /// How a JSON, CSV or TSV file is shown: as an outline or table, or as its text.
@@ -31,13 +32,28 @@ struct HistoryEntry {
     var expanded: [URL] = []
 }
 
-/// Commits for the file the Git section describes. `key` changes with the file and with HEAD.
-struct FileHistory {
+/// Commits for the file or folder the Git section describes. `key` changes with the item and with HEAD.
+struct CommitHistory {
+    /// The files of a commit opened in a folder's history.
+    enum Files {
+        case loading
+        case loaded(GitCommitFiles)
+        case failed(String)
+    }
+
     let key: String
-    let request: GitHistoryRequest
+    let target: URL
+    let head: String
+    let isPartialClone: Bool
+    var request: GitHistoryRequest
     var page: GitHistoryPage?
     var isLoading = true
     var error: String?
+    /// Commits opened to show their files, by hash. Folders only.
+    var openCommits: Set<String> = []
+    var files: [String: Files] = [:]
+
+    var isFolder: Bool { request.location.isFolder }
 }
 
 /// A committed version, a commit's changes or the local changes, shown instead of the working copy.
@@ -74,6 +90,7 @@ final class BrowserModel: FileTreeControllerDelegate {
     typealias ApplicationsLoading = @Sendable (URL) -> OpenWithApplications
     typealias GitLoading = @Sendable (URL) async -> GitState
     typealias HistoryLoading = @Sendable (GitHistoryRequest) async -> Result<GitHistoryPage, GitFailure>
+    typealias CommitFilesLoading = @Sendable (GitCommitFilesRequest) async -> Result<GitCommitFiles, GitFailure>
     typealias RevisionLoading = @Sendable (GitRevisionRequest) async -> GitRevisionContent
 
     static let showHiddenFilesKey = "showHiddenFiles"
@@ -93,6 +110,9 @@ final class BrowserModel: FileTreeControllerDelegate {
     /// Documents opened by following links from Markdown. While it is active, the preview,
     /// inspector and file watching follow its last document and the file list keeps its selection.
     private(set) var trail: DocumentTrail?
+    /// A file opened from a commit in a folder's history. While it is set, the preview, inspector
+    /// paths and file list follow it, and the inspector keeps the folder's commits.
+    private(set) var commitFile: URL?
     /// A problem with the last link followed, shown under the preview's header until dismissed.
     private(set) var linkMessage: String?
     /// A heading to scroll to once its document is shown.
@@ -103,8 +123,9 @@ final class BrowserModel: FileTreeControllerDelegate {
     /// so the inspector doesn't flicker; actions use `currentGitLocation`, which never lags.
     private(set) var git: GitState = .none
     private(set) var gitTarget: URL?
-    /// History of the file in `git`; nil when it has none (folders, untracked files, no commits).
-    private(set) var fileHistory: FileHistory?
+    /// History of the file or folder in `git`, or of the folder `commitFile` was opened from; nil
+    /// when it has none (untracked or ignored items, no commits).
+    private(set) var commitHistory: CommitHistory?
     /// Set while the middle panel shows a revision instead of the working copy.
     private(set) var revision: RevisionState?
     /// Whether a commit opens as the file it committed or as its changes; kept between commits.
@@ -135,6 +156,9 @@ final class BrowserModel: FileTreeControllerDelegate {
         }
     }
 
+    /// Pinned Git folders, shared by every window.
+    let pins: PinnedFolders
+
     @ObservationIgnored let tree = FileTreeController()
     /// Zoom for the image or PDF being shown, for the View menu.
     @ObservationIgnored weak var mediaZoom: (any Zoomable)?
@@ -150,8 +174,10 @@ final class BrowserModel: FileTreeControllerDelegate {
     @ObservationIgnored private let loadApplications: ApplicationsLoading
     @ObservationIgnored private let loadGit: GitLoading
     @ObservationIgnored private let loadHistory: HistoryLoading
+    @ObservationIgnored private let loadCommitFiles: CommitFilesLoading
     @ObservationIgnored private let loadRevision: RevisionLoading
     @ObservationIgnored private var historyTask: Task<Void, Never>?
+    @ObservationIgnored private var commitFilesTasks: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var revisionTask: Task<Void, Never>?
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var previewTask: Task<Void, Never>?
@@ -163,11 +189,13 @@ final class BrowserModel: FileTreeControllerDelegate {
     @ObservationIgnored private var fileWatcher: FileSystemWatcher?
     @ObservationIgnored private var fileChangeTask: Task<Void, Never>?
     @ObservationIgnored private var volumeObserver: AnyCancellable?
+    @ObservationIgnored private var pinsObserver: AnyCancellable?
     @ObservationIgnored private var focusCounter = 0
     @ObservationIgnored private var anchorCounter = 0
 
     init(
         defaults: UserDefaults = .standard,
+        pins: PinnedFolders? = nil,
         homeURL: URL = FileManager.default.homeDirectoryForCurrentUser,
         initialScope: Scope = .locations,
         remembersFolder: Bool = true,
@@ -177,9 +205,11 @@ final class BrowserModel: FileTreeControllerDelegate {
         loadApplications: @escaping ApplicationsLoading = { OpenWithApplications.load(for: $0) },
         loadGit: @escaping GitLoading = { await GitInspector.shared.state(for: $0) },
         loadHistory: @escaping HistoryLoading = { await GitInspector.shared.history($0) },
+        loadCommitFiles: @escaping CommitFilesLoading = { await GitInspector.shared.commitFiles($0) },
         loadRevision: @escaping RevisionLoading = { await GitInspector.shared.revision($0) }
     ) {
         self.defaults = defaults
+        self.pins = pins ?? PinnedFolders(defaults: defaults)
         self.remembersFolder = remembersFolder
         self.homeURL = homeURL
         self.loadPreview = loadPreview
@@ -187,6 +217,7 @@ final class BrowserModel: FileTreeControllerDelegate {
         self.loadApplications = loadApplications
         self.loadGit = loadGit
         self.loadHistory = loadHistory
+        self.loadCommitFiles = loadCommitFiles
         self.loadRevision = loadRevision
         self.showHiddenFiles = defaults.bool(forKey: Self.showHiddenFilesKey)
         self.isStatusBarVisible = defaults.object(forKey: Self.showStatusBarKey) as? Bool ?? true
@@ -194,6 +225,10 @@ final class BrowserModel: FileTreeControllerDelegate {
         history.visit(HistoryEntry(scope: initialScope))
         tree.delegate = self
         tree.setShowsHiddenFiles(showHiddenFiles)
+        tree.setPinned(self.pins.folders)
+        pinsObserver = self.pins.changes.sink { [weak self] folders in
+            MainActor.assumeIsolated { self?.tree.setPinned(folders) }
+        }
         tree.setScope(initialScope, selecting: nil, expanded: [])
         refreshTarget(resetContent: true)
         if discoversLocations {
@@ -207,6 +242,7 @@ final class BrowserModel: FileTreeControllerDelegate {
         metadataTask?.cancel()
         gitTask?.cancel()
         historyTask?.cancel()
+        commitFilesTasks.values.forEach { $0.cancel() }
         revisionTask?.cancel()
         fileChangeTask?.cancel()
         gitChangeTask?.cancel()
@@ -217,16 +253,17 @@ final class BrowserModel: FileTreeControllerDelegate {
     var title: String {
         switch scope {
         case .locations: String(localized: "Locations")
+        case .pinned: String(localized: "Pinned")
         case .folder(let url):
             locations.first { $0.id == url.pathKey }?.name ?? (url.pathKey == "/" ? "/" : url.lastPathComponent)
         }
     }
 
-    /// What the preview and inspector describe: the document trail's current document, the
-    /// selection, or the current folder.
+    /// What the preview and inspector describe: the document trail's current document, the file
+    /// opened from a commit, the selection, or the current folder.
     var target: URL? {
         if let trail, trail.isActive { return trail.current }
-        return selection ?? scope.folderURL
+        return commitFile ?? selection ?? scope.folderURL
     }
 
     /// Back and Forward step through the document trail before the folder history.
@@ -241,7 +278,7 @@ final class BrowserModel: FileTreeControllerDelegate {
 
     // MARK: Navigation
 
-    var canGoToParent: Bool { scope != .locations }
+    var canGoToParent: Bool { scope.folderURL != nil }
 
     func navigate(to newScope: Scope, selecting selection: URL? = nil) {
         saveCurrentEntry()
@@ -288,11 +325,29 @@ final class BrowserModel: FileTreeControllerDelegate {
     var currentShortcut: ScopeShortcut? {
         switch scope {
         case .locations: .locations
+        case .pinned: .pinned
         case .folder(let url): url.pathKey == homeURL.pathKey ? .home : nil
         }
     }
 
     func goToLocations() { navigate(to: .locations) }
+    func goToPinned() { navigate(to: .pinned) }
+
+    // MARK: Pinned folders
+
+    var isTargetPinned: Bool { target.map(pins.contains) ?? false }
+
+    /// Repository roots can be pinned; anything pinned can be unpinned.
+    var canTogglePin: Bool {
+        if isTargetPinned { return true }
+        guard let location = currentGitLocation else { return false }
+        return location.isFolder && location.relativePath == "."
+    }
+
+    func togglePin() {
+        guard canTogglePin, let target else { return }
+        pins.toggle(target)
+    }
 
     /// Go to Folder: a folder becomes the scope; a file is selected inside its folder.
     /// Returns an error message to show, or nil on success.
@@ -314,8 +369,8 @@ final class BrowserModel: FileTreeControllerDelegate {
     }
 
     func select(_ url: URL?) {
-        let wasFollowingTrail = endTrail()
-        guard url?.pathKey != selection?.pathKey || wasFollowingTrail else { return }
+        let wasShowingSomethingElse = endDetour()
+        guard url?.pathKey != selection?.pathKey || wasShowingSomethingElse else { return }
         selection = url
         tree.select(url)
         refreshTarget(resetContent: true)
@@ -374,6 +429,7 @@ final class BrowserModel: FileTreeControllerDelegate {
 
     private func showTrail(_ trail: DocumentTrail, keepingAnchor: Bool = false) {
         self.trail = trail
+        commitFile = nil
         if !keepingAnchor { anchorRequest = nil }
         revealInFileList(trail.current)
         refreshTarget(resetContent: true)
@@ -392,11 +448,13 @@ final class BrowserModel: FileTreeControllerDelegate {
         }
     }
 
-    /// Drops the trail. Returns whether it was deciding the target.
+    /// Drops the trail and the file opened from a commit, so the file list decides what is shown.
+    /// Returns whether either was deciding the target.
     @discardableResult
-    private func endTrail() -> Bool {
-        let wasActive = trail?.isActive == true
+    private func endDetour() -> Bool {
+        let wasActive = trail?.isActive == true || commitFile != nil
         trail = nil
+        commitFile = nil
         anchorRequest = nil
         return wasActive
     }
@@ -527,19 +585,74 @@ final class BrowserModel: FileTreeControllerDelegate {
     // MARK: History and revisions
 
     func loadMoreHistory() {
-        guard var history = fileHistory, let page = history.page, page.hasMore, !history.isLoading else { return }
+        guard var history = commitHistory, let page = history.page, page.hasMore, !history.isLoading else { return }
         let request = GitHistoryRequest(location: history.request.location, limit: page.commits.count + GitHistory.pageSize,
                                         followRenames: history.request.followRenames)
         history.isLoading = true
-        fileHistory = history
+        commitHistory = history
         startHistoryLoad(request, key: history.key)
     }
 
     /// Opens a commit from the file's history in the middle panel.
     func showRevision(_ commit: GitCommit) {
-        guard let target, let summary = currentGitSummary else { return }
+        guard let target, let summary = currentGitSummary, !summary.location.isFolder else { return }
         openRevision(GitRevisionRequest(target: target, location: summary.location, commit: commit, kind: revisionKind,
                                         isPartialClone: summary.isPartialClone))
+    }
+
+    /// Shows or hides the files a commit in the folder's history changed.
+    func toggleCommit(_ commit: GitCommit) {
+        guard var history = commitHistory, history.isFolder else { return }
+        let hash = commit.hash
+        defer { commitHistory = history }
+        if history.openCommits.remove(hash) != nil {
+            commitFilesTasks.removeValue(forKey: hash)?.cancel()
+            // A list that was still loading, or failed, is read again next time.
+            if case .loaded? = history.files[hash] {} else { history.files[hash] = nil }
+            return
+        }
+        history.openCommits.insert(hash)
+        guard history.files[hash] == nil else { return }
+        history.files[hash] = .loading
+        let request = GitCommitFilesRequest(location: history.request.location, hash: hash, isPartialClone: history.isPartialClone)
+        let loadCommitFiles = loadCommitFiles
+        commitFilesTasks[hash] = Task.detached(priority: .userInitiated) { [weak self] in
+            let result = await loadCommitFiles(request)
+            guard !Task.isCancelled else { return }
+            await self?.applyCommitFiles(result, for: request)
+        }
+    }
+
+    private func applyCommitFiles(_ result: Result<GitCommitFiles, GitFailure>, for request: GitCommitFilesRequest) {
+        guard !Task.isCancelled, commitHistory?.request.location == request.location else { return }
+        commitFilesTasks[request.hash] = nil
+        commitHistory?.files[request.hash] = switch result {
+        case .success(let files): .loaded(files)
+        case .failure(let failure): .failed(failure.message)
+        }
+    }
+
+    /// Opens what a commit in the folder's history changed in one file, and finds the file in the
+    /// file list. The inspector keeps the folder's commits until something is chosen in the list.
+    func showCommitFile(_ file: GitCommitFile, in commit: GitCommit) {
+        guard let history = commitHistory, history.isFolder else { return }
+        let repository = history.request.location.repository
+        let url = repository.rootURL.appending(path: file.path, directoryHint: .notDirectory).normalizedFileURL
+        guard url.isDescendant(of: repository.rootURL) else { return } // a tree entry named ".."
+        let isShown = commitFile?.pathKey == url.pathKey
+        endDetour()
+        commitFile = url
+        revealInFileList(url)
+        if !isShown { refreshTarget(resetContent: true) }
+        requestFocus(.inspector)
+        openRevision(GitRevisionRequest(target: url, location: GitLocation(repository: repository, relativePath: file.path, isFolder: false),
+                                        commit: commit.applied(to: file), kind: revisionKind, isPartialClone: history.isPartialClone))
+    }
+
+    /// Whether the middle panel shows this file's changes in this commit.
+    func isShowing(_ file: GitCommitFile, in commit: GitCommit) -> Bool {
+        guard commitFile != nil, let shown = revision?.request.commit else { return false }
+        return shown.hash == commit.hash && shown.path == file.path
     }
 
     /// Shows the working copy's changes since the last commit.
@@ -580,18 +693,49 @@ final class BrowserModel: FileTreeControllerDelegate {
         revision = RevisionState(request: request, content: content)
     }
 
-    /// Loads the first page of history when the described file or its HEAD changed.
+    /// Loads the first page of history when the described item or its HEAD changed.
     private func updateHistory(for state: GitState, target: URL) {
-        guard case .repository(let summary) = state, let head = summary.historyHead else {
-            historyTask?.cancel()
-            fileHistory = nil
+        if commitFile != nil, let current = commitHistory, current.isFolder {
+            // The folder's commits stay while its files are read; only a new HEAD reloads them.
+            guard case .repository(let summary) = state, let head = summary.branch?.commit, head != current.head,
+                  summary.location.repository == current.request.location.repository else { return }
+            beginHistory(for: current.target, location: current.request.location, head: head,
+                         followRenames: current.request.followRenames, isPartialClone: summary.isPartialClone)
             return
         }
-        let key = "\(target.pathKey)\n\(summary.location.relativePath)\n\(head)\n\(summary.historyFollowsRenames)"
-        guard fileHistory?.key != key else { return }
-        let request = GitHistoryRequest(location: summary.location, limit: GitHistory.pageSize, followRenames: summary.historyFollowsRenames)
-        fileHistory = FileHistory(key: key, request: request)
+        guard case .repository(let summary) = state, let head = summary.historyHead else {
+            clearHistory()
+            return
+        }
+        beginHistory(for: target, location: summary.location, head: head,
+                     followRenames: summary.historyFollowsRenames, isPartialClone: summary.isPartialClone)
+    }
+
+    private func beginHistory(for target: URL, location: GitLocation, head: String, followRenames: Bool, isPartialClone: Bool) {
+        let key = "\(target.pathKey)\n\(location.relativePath)\n\(head)\n\(followRenames)"
+        guard commitHistory?.key != key else { return }
+        let request = GitHistoryRequest(location: location, limit: GitHistory.pageSize, followRenames: followRenames)
+        var history = CommitHistory(key: key, target: target, head: head, isPartialClone: isPartialClone, request: request)
+        if let old = commitHistory, old.target.pathKey == target.pathKey, old.request.location == location {
+            // Commits never change, so the ones that are open stay open when a new one arrives.
+            history.openCommits = old.openCommits
+            history.files = old.files
+        } else {
+            cancelCommitFiles()
+        }
+        commitHistory = history
         startHistoryLoad(request, key: key)
+    }
+
+    private func clearHistory() {
+        historyTask?.cancel()
+        cancelCommitFiles()
+        commitHistory = nil
+    }
+
+    private func cancelCommitFiles() {
+        commitFilesTasks.values.forEach { $0.cancel() }
+        commitFilesTasks = [:]
     }
 
     private func startHistoryLoad(_ request: GitHistoryRequest, key: String) {
@@ -605,13 +749,17 @@ final class BrowserModel: FileTreeControllerDelegate {
     }
 
     private func applyHistory(_ result: Result<GitHistoryPage, GitFailure>, request: GitHistoryRequest, key: String) {
-        guard fileHistory?.key == key else { return }
+        guard var history = commitHistory, history.key == key else { return }
+        history.request = request
+        history.isLoading = false
         switch result {
         case .success(let page):
-            fileHistory = FileHistory(key: key, request: request, page: page, isLoading: false)
+            history.page = page
+            history.error = nil
         case .failure(let failure):
-            fileHistory = FileHistory(key: key, request: request, page: fileHistory?.page, isLoading: false, error: failure.message)
+            history.error = failure.message
         }
+        commitHistory = history
     }
 
     /// Writes the path relative to the working tree root (slash-separated, not quoted) to the pasteboard.
@@ -653,14 +801,15 @@ final class BrowserModel: FileTreeControllerDelegate {
             openWithApplications = .none
             git = .none
             gitTarget = nil
-            historyTask?.cancel()
-            fileHistory = nil
+            clearHistory()
             updateGitWatcher(for: .none)
             return
         }
         if resetContent {
             preview = .loading(target)
-            metadata = nil
+            // Without metadata the inspector is empty; keep it, and its scroll position, while the
+            // files of a commit are opened from it.
+            if commitFile == nil { metadata = nil }
             openWithApplications = .none
         }
 
@@ -709,6 +858,11 @@ final class BrowserModel: FileTreeControllerDelegate {
     private func applyMetadata(_ metadata: FileMetadata, generation: Int) {
         guard generation == self.generation else { return }
         self.metadata = metadata
+        if commitFile?.pathKey == metadata.url.pathKey, !metadata.exists {
+            // Deleted or renamed since the commit: there is no row to select.
+            selection = nil
+            tree.select(nil)
+        }
     }
 
     private func applyApplications(_ applications: OpenWithApplications, generation: Int) {
@@ -793,7 +947,7 @@ final class BrowserModel: FileTreeControllerDelegate {
     }
 
     private func apply(_ entry: HistoryEntry) {
-        endTrail()
+        endDetour()
         scope = entry.scope
         if remembersFolder, let folder = scope.folderURL?.pathKey, defaults.string(forKey: StartupOptions.lastFolderPathKey) != folder {
             defaults.set(folder, forKey: StartupOptions.lastFolderPathKey)
@@ -808,12 +962,21 @@ final class BrowserModel: FileTreeControllerDelegate {
     // MARK: FileTreeControllerDelegate
 
     func fileTree(_ tree: FileTreeController, didSelect url: URL?) {
-        // The tree also reports the selection it restores after loading rows; only a change ends the trail.
+        // The tree also reports the selection it restores after loading rows; only a change ends a detour.
         guard url?.pathKey != selection?.pathKey else { return }
-        endTrail()
+        endDetour()
         selection = url
         refreshTarget(resetContent: true)
     }
+
+    /// Clicking the file a commit opened, already selected, goes back to the file's own details.
+    func fileTree(_ tree: FileTreeController, didClick url: URL) {
+        guard commitFile != nil, url.pathKey == selection?.pathKey else { return }
+        endDetour()
+        refreshTarget(resetContent: true)
+    }
+
+    func fileTree(_ tree: FileTreeController, didTogglePinOf url: URL) { pins.toggle(url) }
 
     func fileTree(_ tree: FileTreeController, didOpenFolder url: URL) {
         navigate(to: .folder(url))
