@@ -66,16 +66,24 @@ final class FileOutlineView: NSOutlineView {
     }
 }
 
-/// Icon, name and badges. The badges are symbols, so they don't rely on color alone: a branch
-/// in the accent color marks a Git repository root, an arrow a symbolic link, a triangle a broken one.
+/// Icon, name, badges and, for Git folders, a pin. The marks are symbols, so they don't rely on color
+/// alone: a branch on the folder icon marks a Git repository root, an arrow a symbolic link, a
+/// triangle a broken one, and a filled pin a pinned folder.
 final class FileCellView: NSTableCellView {
     static let identifier = NSUserInterfaceItemIdentifier("FileCell")
 
     private let icon = NSImageView()
     private let label = NSTextField(labelWithString: "")
-    private let gitBadge = NSImageView()
+    private let pinButton = NSButton()
     private let linkBadge = NSImageView()
     private let badges = NSStackView()
+    private var isPinned: Bool?
+    var onTogglePin: (() -> Void)?
+
+    /// The pin's accent color would vanish on the selection's.
+    override var backgroundStyle: NSView.BackgroundStyle {
+        didSet { updatePinColor() }
+    }
 
     init() {
         super.init(frame: .zero)
@@ -83,15 +91,20 @@ final class FileCellView: NSTableCellView {
         icon.imageScaling = .scaleProportionallyUpOrDown
         label.lineBreakMode = .byTruncatingMiddle
         label.cell?.truncatesLastVisibleLine = true
-        gitBadge.image = NSImage(systemSymbolName: "arrow.triangle.branch", accessibilityDescription: String(localized: "Git repository"))
-        gitBadge.contentTintColor = .controlAccentColor
-        gitBadge.toolTip = String(localized: "Git repository")
         linkBadge.contentTintColor = .secondaryLabelColor
-        for badge in [gitBadge, linkBadge] {
-            badge.imageScaling = .scaleProportionallyDown
+        linkBadge.imageScaling = .scaleProportionallyDown
+        pinButton.isBordered = false
+        pinButton.setButtonType(.momentaryChange)
+        pinButton.imagePosition = .imageOnly
+        pinButton.imageScaling = .scaleProportionallyDown
+        pinButton.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 11, weight: .regular)
+        pinButton.refusesFirstResponder = true
+        pinButton.target = self
+        pinButton.action = #selector(togglePin(_:))
+        for (badge, size) in [(linkBadge, 12), (pinButton, 18)] as [(NSView, CGFloat)] {
             badge.translatesAutoresizingMaskIntoConstraints = false
-            badge.widthAnchor.constraint(equalToConstant: 12).isActive = true
-            badge.heightAnchor.constraint(equalToConstant: 12).isActive = true
+            badge.widthAnchor.constraint(equalToConstant: size).isActive = true
+            badge.heightAnchor.constraint(equalToConstant: size).isActive = true
             badges.addArrangedSubview(badge)
         }
         badges.orientation = .horizontal
@@ -120,14 +133,23 @@ final class FileCellView: NSTableCellView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
+    @objc private func togglePin(_ sender: Any?) { onTogglePin?() }
+
+    private func updatePinColor() {
+        pinButton.contentTintColor = backgroundStyle == .emphasized ? .alternateSelectedControlTextColor
+            : isPinned == true ? .controlAccentColor : .tertiaryLabelColor
+    }
+
+    /// `isPinned` is nil for rows without a pin.
     @MainActor
-    func configure(_ node: FileNode) {
+    func configure(_ node: FileNode, isPinned: Bool?) {
+        self.isPinned = isPinned
+        pinButton.isHidden = isPinned == nil
         if node.isMessage {
             icon.image = nil
             label.stringValue = node.message
             label.font = .systemFont(ofSize: NSFont.smallSystemFontSize).withTraits(.italic)
             label.textColor = .secondaryLabelColor
-            gitBadge.isHidden = true
             linkBadge.isHidden = true
             alphaValue = 1
             setAccessibilityLabel(node.message)
@@ -140,8 +162,15 @@ final class FileCellView: NSTableCellView {
         alphaValue = node.item.isHidden ? 0.55 : 1
 
         var accessibility = node.item.name
-        gitBadge.isHidden = !node.item.isGitRepository
         if node.item.isGitRepository { accessibility += ", " + String(localized: "Git repository") }
+        if let isPinned {
+            let title = isPinned ? String(localized: "Unpin “\(node.item.name)”") : String(localized: "Pin “\(node.item.name)”")
+            pinButton.image = NSImage(systemSymbolName: isPinned ? "pin.fill" : "pin", accessibilityDescription: title)
+            pinButton.toolTip = isPinned ? String(localized: "Unpin this folder") : String(localized: "Pin this folder")
+            pinButton.setAccessibilityLabel(title)
+            updatePinColor()
+            if isPinned { accessibility += ", " + String(localized: "pinned") }
+        }
         if node.item.isBrokenSymbolicLink {
             linkBadge.image = NSImage(systemSymbolName: "exclamationmark.triangle", accessibilityDescription: String(localized: "Broken symbolic link"))
             linkBadge.isHidden = false
@@ -168,9 +197,29 @@ enum IconCache {
             return NSImage(systemSymbolName: location.symbolName, accessibilityDescription: nil)
         }
         let item = node.item
+        if item.isExpandable, item.isGitRepository { return cached("rastro.git-folder", makeGitFolder) }
         if item.isExpandable { return cached("public.folder") { NSWorkspace.shared.icon(for: .folder) } }
         let type = item.contentType ?? .data
         return cached(type.identifier) { NSWorkspace.shared.icon(for: type) }
+    }
+
+    /// The system's folder icon with a branch drawn on its front, sharp at any scale.
+    private static func makeGitFolder() -> NSImage {
+        let folder = NSWorkspace.shared.icon(for: .folder)
+        // Dark, because folders can be tinted light colors.
+        let configuration = NSImage.SymbolConfiguration(pointSize: 8, weight: .heavy)
+            .applying(NSImage.SymbolConfiguration(paletteColors: [NSColor(white: 0, alpha: 0.7)]))
+        let branch = NSImage(systemSymbolName: "arrow.triangle.branch", accessibilityDescription: nil)?
+            .withSymbolConfiguration(configuration)
+        return NSImage(size: NSSize(width: 16, height: 16), flipped: false) { bounds in
+            folder.draw(in: bounds)
+            if let branch {
+                let height = bounds.height * 0.58
+                let width = height * branch.size.width / branch.size.height
+                branch.draw(in: NSRect(x: bounds.midX - width / 2, y: bounds.minY + bounds.height * 0.16, width: width, height: height))
+            }
+            return true
+        }
     }
 
     private static func cached(_ key: String, _ make: () -> NSImage) -> NSImage {

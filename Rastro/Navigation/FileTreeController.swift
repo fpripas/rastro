@@ -3,6 +3,10 @@ import AppKit
 @MainActor
 protocol FileTreeControllerDelegate: AnyObject {
     func fileTree(_ tree: FileTreeController, didSelect url: URL?)
+    /// A single click on a row, after any selection change it made; also sent when the row was
+    /// already selected.
+    func fileTree(_ tree: FileTreeController, didClick url: URL)
+    func fileTree(_ tree: FileTreeController, didTogglePinOf url: URL)
     func fileTree(_ tree: FileTreeController, didOpenFolder url: URL)
     func fileTreeDidRequestPreviewFocus(_ tree: FileTreeController)
     func fileTreeDidRequestParent(_ tree: FileTreeController)
@@ -22,6 +26,8 @@ final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineView
     private(set) var scope: Scope = .locations
     private(set) var root: FileNode
     private var locations: [Location] = []
+    private var pinned: [FileItem] = []
+    private var pinnedKeys: Set<String> = []
     private(set) var showsHiddenFiles = false
 
     private var pendingExpansion: Set<String> = []
@@ -62,6 +68,7 @@ final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineView
         outlineView.dataSource = self
         outlineView.delegate = self
         outlineView.target = self
+        outlineView.action = #selector(clicked(_:))
         outlineView.doubleAction = #selector(doubleClicked(_:))
         outlineView.onReturn = { [weak self] row in self?.activate(row: row) }
         outlineView.onParent = { [weak self] in self.map { $0.delegate?.fileTreeDidRequestParent($0) } }
@@ -124,11 +131,43 @@ final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineView
     func setLocations(_ newLocations: [Location]) {
         locations = newLocations
         guard case .locations = scope else { return }
-        let existing = Dictionary(root.children?.map { ($0.item.id, $0) } ?? [], uniquingKeysWith: { first, _ in first })
-        root.children = newLocations.map { location in
-            if let node = existing[location.id], case .location(let old) = node.kind, old == location { return node }
-            return FileNode(kind: .location(location), item: location.item, parent: root)
+        replaceTopLevel { existing in
+            newLocations.map { location in
+                if let node = existing[location.id], case .location(let old) = node.kind, old == location { return node }
+                return FileNode(kind: .location(location), item: location.item, parent: root)
+            }
         }
+    }
+
+    /// Updates the pin on every row shown and, in Pinned, the list itself.
+    func setPinned(_ folders: [URL]) {
+        // Folders that share a name also show the folder they are in.
+        pinned = zip(folders, DocumentTrailBar.names(for: folders)).map { url, name in
+            var item = FileItem(url: url, name: name, isDirectory: true)
+            item.isGitRepository = true
+            return item
+        }
+        pinnedKeys = Set(pinned.map(\.id))
+        if case .pinned = scope {
+            replaceTopLevel { existing in
+                pinned.map { item in
+                    guard let node = existing[item.id], node.item.name == item.name else {
+                        return FileNode(kind: .entry, item: item, parent: root)
+                    }
+                    return node
+                }
+            }
+        }
+        for row in 0..<outlineView.numberOfRows {
+            guard let node = outlineView.item(atRow: row) as? FileNode,
+                  let cell = outlineView.view(atColumn: 0, row: row, makeIfNecessary: false) as? FileCellView else { continue }
+            configure(cell, for: node)
+        }
+    }
+
+    private func replaceTopLevel(_ makeNodes: ([String: FileNode]) -> [FileNode]) {
+        let existing = Dictionary(root.children?.map { ($0.item.id, $0) } ?? [], uniquingKeysWith: { first, _ in first })
+        root.children = makeNodes(existing)
         let retained = Set((root.children ?? []).map(ObjectIdentifier.init))
         for node in existing.values where !retained.contains(ObjectIdentifier(node)) { stopAllWork(in: node) }
         updateDisplay(of: root)
@@ -148,6 +187,10 @@ final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineView
                 root = FileNode(kind: .root, item: FileItem(url: URL(filePath: "/"), name: String(localized: "Locations"), isDirectory: true))
                 root.children = locations.map { FileNode(kind: .location($0), item: $0.item, parent: root) }
                 root.displayChildren = root.children ?? []
+            case .pinned:
+                root = FileNode(kind: .root, item: FileItem(url: URL(filePath: "/"), name: String(localized: "Pinned"), isDirectory: true))
+                root.children = pinned.map { FileNode(kind: .entry, item: $0, parent: root) }
+                root.displayChildren = displayChildren(for: root)
             case .folder(let url):
                 root = FileNode(kind: .root, item: FileItem(url: url, name: url.lastPathComponent, isDirectory: true))
             }
@@ -191,7 +234,7 @@ final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineView
         }
     }
 
-    /// Whether `url` is inside what the outline shows (its folder, or one of the locations) and not
+    /// Whether `url` is inside what the outline shows (its folder, or one of the locations or pinned folders) and not
     /// hidden by the hidden-file filter, so `reveal` can show it without changing the outline's root.
     func canReveal(_ url: URL) -> Bool {
         revealChain(for: url) != nil
@@ -228,7 +271,7 @@ final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineView
     }
 
     /// The folders to expand, outermost first, to show `url`: below the outline's folder, or from
-    /// the location that holds it most closely. nil when the outline can't show it.
+    /// the location or pinned folder that holds it most closely. nil when the outline can't show it.
     private func revealChain(for url: URL) -> [String]? {
         let key = url.pathKey
         let base: String
@@ -237,7 +280,7 @@ final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineView
         case .folder(let folder):
             base = folder.pathKey
             includesBase = false
-        case .locations:
+        case .locations, .pinned:
             let holders = (root.children ?? []).map(\.item.id).filter { Self.isInside(key, $0) }
             guard let closest = holders.max(by: { $0.count < $1.count }) else { return nil }
             base = closest
@@ -365,7 +408,9 @@ final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineView
         guard let children = node.children else {
             return node.showsLoadingRow ? [node.messageNode(String(localized: "Loading…"))] : []
         }
-        if case .locations = scope, node === root { return children }
+        if node === root, scope.folderURL == nil {
+            return children.isEmpty && scope == .pinned ? [node.messageNode(String(localized: "No pinned folders"))] : children
+        }
         return showsHiddenFiles ? children : children.filter { !$0.item.isHidden }
     }
 
@@ -514,6 +559,11 @@ final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineView
         }
     }
 
+    @objc private func clicked(_ sender: Any?) {
+        guard let clickedURL else { return }
+        delegate?.fileTree(self, didClick: clickedURL)
+    }
+
     @objc private func doubleClicked(_ sender: Any?) {
         activate(row: outlineView.clickedRow)
     }
@@ -546,8 +596,23 @@ final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineView
 
     func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
         let cell = outlineView.makeView(withIdentifier: FileCellView.identifier, owner: nil) as? FileCellView ?? FileCellView()
-        cell.configure(node(item))
+        configure(cell, for: node(item))
         return cell
+    }
+
+    private func configure(_ cell: FileCellView, for node: FileNode) {
+        cell.configure(node, isPinned: isPinned(node))
+        cell.onTogglePin = { [weak self, weak node] in
+            guard let self, let node else { return }
+            self.delegate?.fileTree(self, didTogglePinOf: node.item.url)
+        }
+    }
+
+    /// nil when the row has no pin: only Git folders can be pinned, and anything pinned unpinned.
+    private func isPinned(_ node: FileNode) -> Bool? {
+        guard !node.isMessage else { return nil }
+        if pinnedKeys.contains(node.item.id) { return true }
+        return node.item.isGitRepository ? false : nil
     }
 
     func outlineView(_ outlineView: NSOutlineView, shouldSelectItem item: Any) -> Bool {
@@ -612,13 +677,15 @@ private extension FileNode.Kind {
 
 extension FileTreeController {
     /// The item a right-click is about: the clicked row, which need not be the selection.
-    private var clickedURL: URL? {
+    private var clickedNode: FileNode? {
         guard let node = outlineView.item(atRow: outlineView.clickedRow) as? FileNode, !node.isMessage else { return nil }
-        return node.item.url
+        return node
     }
 
+    private var clickedURL: URL? { clickedNode?.item.url }
+
     func menuNeedsUpdate(_ menu: NSMenu) {
-        updateContextMenu(menu, for: clickedURL)
+        updateContextMenu(menu, for: clickedURL, isPinned: clickedNode.flatMap(isPinned))
     }
 
     func menuDidClose(_ menu: NSMenu) {
@@ -632,7 +699,8 @@ extension FileTreeController {
     }
 
     /// Build the menu immediately. Launch Services and file metadata can take time on slow volumes.
-    func updateContextMenu(_ menu: NSMenu, for url: URL?) {
+    /// `isPinned` is nil for items that can't be pinned.
+    func updateContextMenu(_ menu: NSMenu, for url: URL?, isPinned: Bool? = nil) {
         cancelOpenWithLookup()
         menu.removeAllItems()
         guard let url else { return }
@@ -652,6 +720,15 @@ extension FileTreeController {
         copy.target = self
         copy.representedObject = url
         menu.addItem(copy)
+
+        if let isPinned {
+            menu.addItem(.separator())
+            let pin = NSMenuItem(title: isPinned ? String(localized: "Unpin Folder") : String(localized: "Pin Folder"),
+                                 action: #selector(togglePinClicked(_:)), keyEquivalent: "")
+            pin.target = self
+            pin.representedObject = url
+            menu.addItem(pin)
+        }
 
         let loadApplications = loadApplications
         let generation = openWithGeneration
@@ -687,6 +764,11 @@ extension FileTreeController {
     @objc private func revealClicked(_ sender: NSMenuItem) {
         guard let url = sender.representedObject as? URL else { return }
         FileActions.reveal(url)
+    }
+
+    @objc private func togglePinClicked(_ sender: NSMenuItem) {
+        guard let url = sender.representedObject as? URL else { return }
+        delegate?.fileTree(self, didTogglePinOf: url)
     }
 
     @objc private func copyPathClicked(_ sender: NSMenuItem) {

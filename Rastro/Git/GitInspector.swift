@@ -17,18 +17,20 @@ struct GitSummary: Sendable, Equatable {
     var statusNote: String?
     var remotes: [GitRemote] = []
     var isPartialClone = false
-    /// HEAD when the selected file has a committed blob but working-tree status is unavailable.
-    var committedFileHead: String?
+    /// HEAD when the selected item is in the last commit but working-tree status is unavailable.
+    var committedHead: String?
 
-    /// History and diffs are offered for files Git tracks, once there is a commit.
+    /// History is offered for files Git tracks and folders it doesn't ignore, once there is a commit.
     var historyHead: String? {
-        guard !location.isFolder else { return nil }
-        if case .file(let state) = status, state.isTracked { return branch?.commit }
-        return committedFileHead
+        switch status {
+        case .file(let state)? where state.isTracked: branch?.commit
+        case .folder(let folder)? where !folder.isIgnored && !folder.isUntracked: branch?.commit
+        default: committedHead
+        }
     }
 
     var hasHistory: Bool { historyHead != nil }
-    var historyFollowsRenames: Bool { !isPartialClone && committedFileHead == nil }
+    var historyFollowsRenames: Bool { !isPartialClone && committedHead == nil }
 
     var hasLocalChanges: Bool {
         guard hasHistory, case .file(.changed) = status else { return false }
@@ -108,24 +110,26 @@ struct GitInspector: Sendable {
         } catch {
             summary.statusNote = Self.message(for: error)
         }
-        if summary.status == nil, !location.isFolder, !Task.isCancelled {
-            summary.committedFileHead = await committedFileHead(at: location, runner: runner)
+        if summary.status == nil, !Task.isCancelled {
+            summary.committedHead = await committedHead(at: location, runner: runner)
         }
         return summary
     }
 
-    private func committedFileHead(at location: GitLocation, runner: GitRunner) async -> String? {
+    private func committedHead(at location: GitLocation, runner: GitRunner) async -> String? {
         let root = location.repository.rootURL
         let command = GitCommand(arguments: ["rev-parse", "--verify", "HEAD"], outputLimit: 128, timeout: .seconds(5))
         guard let output = try? await runner.run(command, in: root), output.exitStatus == 0, !output.isTruncated else { return nil }
         let head = output.text.trimmingCharacters(in: .newlines)
         guard GitSafety.isCommitHash(head) else { return nil }
-        let type = GitCommand(arguments: ["cat-file", "-t", "\(head):\(location.relativePath)"], outputLimit: 64, timeout: .seconds(5))
-        guard let object = try? await runner.run(type, in: root), object.exitStatus == 0, object.text == "blob\n" else { return nil }
+        let type = GitCommand(arguments: ["cat-file", "-t", "\(head):\(location.relativePath == "." ? "" : location.relativePath)"],
+                              outputLimit: 64, timeout: .seconds(5))
+        guard let object = try? await runner.run(type, in: root), object.exitStatus == 0,
+              object.text == (location.isFolder ? "tree\n" : "blob\n") else { return nil }
         return head
     }
 
-    /// Commits that changed one file, newest first.
+    /// Commits that changed one file or folder, newest first.
     func history(_ request: GitHistoryRequest) async -> Result<GitHistoryPage, GitFailure> {
         let state = Performance.signposter.beginInterval("Git History")
         defer { Performance.signposter.endInterval("Git History", state) }
@@ -138,6 +142,26 @@ struct GitInspector: Sendable {
             let output = try await runner.run(GitHistory.command(request), in: request.location.repository.rootURL)
             guard output.succeeded else { return .failure(GitFailure(message: output.errorSummary)) }
             return .success(GitHistory.parse(output.stdout, request: request, isTruncated: output.isTruncated))
+        } catch {
+            return .failure(GitFailure(message: Self.message(for: error)))
+        }
+    }
+
+    /// The files one commit changed inside a folder.
+    func commitFiles(_ request: GitCommitFilesRequest) async -> Result<GitCommitFiles, GitFailure> {
+        let state = Performance.signposter.beginInterval("Git Commit Files")
+        defer { Performance.signposter.endInterval("Git Commit Files", state) }
+        let runner: GitRunner
+        switch await makeRunner() {
+        case .success(let value): runner = value
+        case .failure(let unavailable): return .failure(GitFailure(message: unavailable.message))
+        }
+        do {
+            let output = try await runner.run(GitCommitFileList.command(request), in: request.location.repository.rootURL)
+            guard output.succeeded else {
+                return .failure(GitFailure(message: Self.revisionMessage(for: output, isPartialClone: request.isPartialClone)))
+            }
+            return .success(GitCommitFileList.parse(output.stdout, isTruncated: output.isTruncated))
         } catch {
             return .failure(GitFailure(message: Self.message(for: error)))
         }

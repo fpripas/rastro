@@ -73,9 +73,13 @@ Exit: each item works with the mouse, the keyboard and VoiceOver; unit tests cov
 
 Done: everything above. Unit tests cover math extraction, HTML, anchors, rendering, table widths, the link policy, the trail and the model's link handling, the hidden renderer, the highlighter, JSON and CSV parsing and views, and Open With; the non-invasive tests pass. KaTeX and Mermaid are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). See the [v0.2.0 release notes](docs/releases/v0.2.0.md) for the full list of changes.
 
+## Next release
+- Git folders have their own icon and a pin; Pinned joins Locations and Home at the top of the navigation pane.
+- The inspector lists a folder's commits and the files each one changed; a file opens its diff and is found in the file list.
+
 ## Later, if justified by user demand
 - Richer preview types, and more languages for syntax highlighting.
-- Scope-limited fuzzy find, richer local diffs/blame, optional pinning of locations.
+- Scope-limited fuzzy find, richer local diffs/blame.
 - Consider more formats and performance refinements without requiring an index or workspace metadata.
 
 Not on the current roadmap: full Finder replacement, IDE features, write-capable Git client, file editing, cloud sync, AI chat or telemetry. Revisit only with explicit maintainer direction.

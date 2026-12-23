@@ -8,16 +8,25 @@ struct PreviewPane: View {
 
     var body: some View {
         Group {
-            switch model.preview {
-            case .empty:
-                ContentUnavailableView("Choose a Location", systemImage: "folder",
-                                       description: Text("Select a location to see its contents. Press Return to open it."))
-            case .loading:
-                DelayedProgressView()
-            case .loaded(let content):
-                if let revision = model.revision {
-                    RevisionView(revision: revision, model: model, focusedPane: focusedPane)
-                } else {
+            // A revision doesn't wait for the working copy, which may be large or gone.
+            if let revision = model.revision {
+                RevisionView(revision: revision, model: model, focusedPane: focusedPane)
+            } else {
+                switch model.preview {
+                case .empty:
+                    if model.scope != .pinned {
+                        ContentUnavailableView("Choose a Location", systemImage: "folder",
+                                               description: Text("Select a location to see its contents. Press Return to open it."))
+                    } else if model.pins.folders.isEmpty {
+                        ContentUnavailableView("No Pinned Folders", systemImage: "pin",
+                                               description: Text("Click the pin next to a Git folder to keep it here."))
+                    } else {
+                        ContentUnavailableView("Choose a Pinned Folder", systemImage: "pin",
+                                               description: Text("Select a folder to see its commits. Press Return to open it."))
+                    }
+                case .loading:
+                    DelayedProgressView()
+                case .loaded(let content):
                     PreviewContentView(content: content, model: model, focusedPane: focusedPane)
                 }
             }

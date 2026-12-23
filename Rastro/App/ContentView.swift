@@ -59,32 +59,47 @@ struct ContentView: View {
     }
 }
 
-/// Locations and Home, one click away wherever the window has gone, and Collapse All at the end.
-/// The button for where the window is shows as selected.
+/// Locations, Home and Pinned, one click away wherever the window has gone, and Collapse All at the
+/// end. The button for where the window is shows as selected. In a narrow pane the buttons drop
+/// their icons, then all titles but the selected one's.
 struct NavigationBar: View {
     let model: BrowserModel
 
     var body: some View {
-        HStack(spacing: 4) {
-            ShortcutButton(title: "Locations", systemImage: "desktopcomputer", isSelected: model.currentShortcut == .locations,
-                           help: "Show Locations") { model.goToLocations() }
-            ShortcutButton(title: "Home", systemImage: "house", isSelected: model.currentShortcut == .home,
-                           help: "Go to your home folder (⇧⌘H)") { model.goHome() }
-            Spacer(minLength: 0)
-            ShortcutButton(title: "Collapse All Folders", systemImage: "rectangle.compress.vertical", isSelected: false,
-                           showsTitle: false, help: "Collapse All Folders") { model.tree.collapseAllFolders() }
+        ViewThatFits(in: .horizontal) {
+            buttons { _ in .titleAndIcon }
+            buttons { _ in .title }
+            buttons { $0 ? .title : .icon }
+            buttons { _ in .icon }
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
     }
+
+    private func buttons(style: (_ isSelected: Bool) -> ShortcutButton.Style) -> some View {
+        let current = model.currentShortcut
+        return HStack(spacing: 4) {
+            ShortcutButton(title: "Locations", systemImage: "desktopcomputer", isSelected: current == .locations,
+                           style: style(current == .locations), help: "Show Locations") { model.goToLocations() }
+            ShortcutButton(title: "Home", systemImage: "house", isSelected: current == .home,
+                           style: style(current == .home), help: "Go to your home folder (⇧⌘H)") { model.goHome() }
+            ShortcutButton(title: "Pinned", systemImage: "pin", isSelected: current == .pinned,
+                           style: style(current == .pinned), help: "Show pinned Git folders") { model.goToPinned() }
+            Spacer(minLength: 0)
+            ShortcutButton(title: "Collapse All Folders", systemImage: "rectangle.compress.vertical", isSelected: false,
+                           style: .icon, help: "Collapse All Folders") { model.tree.collapseAllFolders() }
+        }
+    }
 }
 
 private struct ShortcutButton: View {
+    /// With the icon alone, VoiceOver still reads the title.
+    enum Style { case titleAndIcon, title, icon }
+
     let title: LocalizedStringKey
     let systemImage: String
     let isSelected: Bool
-    /// Without the title the icon stands alone; VoiceOver still reads the title.
-    var showsTitle = true
+    let style: Style
     let help: LocalizedStringKey
     let action: () -> Void
     @State private var isHovered = false
@@ -95,7 +110,7 @@ private struct ShortcutButton: View {
                 .font(.callout.weight(isSelected ? .semibold : .regular))
                 .foregroundStyle(isSelected ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
                 .lineLimit(1)
-                .padding(.horizontal, 8)
+                .padding(.horizontal, style == .title ? 6 : 8)
                 .padding(.vertical, 4)
                 .background(
                     RoundedRectangle(cornerRadius: 6)
@@ -110,11 +125,11 @@ private struct ShortcutButton: View {
     }
 
     @ViewBuilder private var label: some View {
-        if showsTitle {
-            Label(title, systemImage: systemImage)
-        } else {
-            Label(title, systemImage: systemImage)
-                .labelStyle(.iconOnly)
+        let label = Label(title, systemImage: systemImage)
+        switch style {
+        case .titleAndIcon: label.labelStyle(.titleAndIcon)
+        case .title: label.labelStyle(.titleOnly)
+        case .icon: label.labelStyle(.iconOnly)
         }
     }
 }

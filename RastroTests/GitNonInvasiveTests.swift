@@ -89,19 +89,36 @@ struct GitNonInvasiveTests {
         let model = BrowserModel(defaults: defaults, homeURL: dir.url, initialScope: .folder(repo), discoversLocations: false,
                                  loadGit: { await inspector.state(for: $0) },
                                  loadHistory: { await inspector.history($0) },
+                                 loadCommitFiles: { await inspector.commitFiles($0) },
                                  loadRevision: { await inspector.revision($0) })
         model.showHiddenFiles = true
         let outline = model.tree.outlineView
         _ = await waitUntil { outline.numberOfRows > 5 }
         var revisions = 0
-        for row in 0..<outline.numberOfRows {
-            outline.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+        var folderFiles = 0
+        // Opening a commit's file expands folders, so rows are looked up again each time.
+        for item in (0..<outline.numberOfRows).compactMap({ outline.item(atRow: $0) }) {
+            outline.selectRowIndexes(IndexSet(integer: outline.row(forItem: item)), byExtendingSelection: false)
             let target = model.target
             _ = await waitUntil(timeout: .seconds(2)) { model.gitTarget?.pathKey == target?.pathKey }
             // History, each commit as a file and as changes, and local changes.
             guard model.currentGitSummary?.hasHistory == true else { continue }
-            _ = await waitUntil(timeout: .seconds(2)) { model.fileHistory?.isLoading == false }
-            for commit in model.fileHistory?.page?.commits ?? [] {
+            _ = await waitUntil(timeout: .seconds(2)) { model.commitHistory?.isLoading == false }
+            // A folder's commits: open each one and every file it changed.
+            if model.commitHistory?.isFolder == true {
+                for commit in model.commitHistory?.page?.commits ?? [] {
+                    model.toggleCommit(commit)
+                    _ = await waitUntil(timeout: .seconds(2)) { if case .loaded? = model.commitHistory?.files[commit.hash] { true } else { false } }
+                    guard case .loaded(let list)? = model.commitHistory?.files[commit.hash] else { continue }
+                    for file in list.files {
+                        model.showCommitFile(file, in: commit)
+                        _ = await waitUntil(timeout: .seconds(2)) { model.revision?.content != nil }
+                        folderFiles += 1
+                    }
+                }
+                continue
+            }
+            for commit in model.commitHistory?.page?.commits ?? [] {
                 for kind in [GitRevisionRequest.Kind.file, .changes] {
                     model.setRevisionKind(kind)
                     model.showRevision(commit)
@@ -116,6 +133,7 @@ struct GitNonInvasiveTests {
             }
             model.showWorkingCopy()
         }
+        #expect(folderFiles > 0)
         #expect(revisions >= 7) // .gitignore: 1 commit × 2; README.md: 2 commits × 2 and local changes
         try await Task.sleep(for: .milliseconds(300))
 
