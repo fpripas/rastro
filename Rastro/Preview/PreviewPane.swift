@@ -19,10 +19,10 @@ struct PreviewPane: View {
                                                description: Text("Select a location to see its contents. Press Return to open it."))
                     } else if model.pins.folders.isEmpty {
                         ContentUnavailableView("No Pinned Folders", systemImage: "pin",
-                                               description: Text("Click the pin next to a Git folder to keep it here."))
+                                               description: Text("Point at a folder in the list and click its pin to keep it here."))
                     } else {
                         ContentUnavailableView("Choose a Pinned Folder", systemImage: "pin",
-                                               description: Text("Select a folder to see its commits. Press Return to open it."))
+                                               description: Text("Select a folder to see its details. Press Return to open it."))
                     }
                 case .loading:
                     DelayedProgressView()
@@ -42,6 +42,24 @@ struct PreviewContentView: View {
     @Bindable var model: BrowserModel
     var focusedPane: FocusState<Pane?>.Binding
 
+    /// A file with a commit's changes marked opens as its source, where they show; its choice of
+    /// view is kept apart from the one for working copies.
+    private func markdownMode(for text: TextPreview) -> Binding<MarkdownMode> {
+        text.changes == nil ? $model.markdownMode : $model.revisionMarkdownMode
+    }
+
+    private func structuredMode(for text: TextPreview) -> Binding<StructuredMode> {
+        text.changes == nil ? $model.structuredMode : $model.revisionStructuredMode
+    }
+
+    @ViewBuilder private func source(_ text: TextPreview) -> some View {
+        if let changes = text.changes {
+            DiffView(diff: changes, model: model)
+        } else {
+            TextPreviewView(preview: text, model: model)
+        }
+    }
+
     var body: some View {
         switch content {
         case .directory(let summary):
@@ -57,7 +75,7 @@ struct PreviewContentView: View {
                     if markdown.document == nil {
                         TruncationLabel(text: markdown.source, note: String(localized: "Too large to render"))
                     } else {
-                        Picker("View", selection: $model.markdownMode) {
+                        Picker("View", selection: markdownMode(for: markdown.source)) {
                             Text("Rendered").tag(MarkdownMode.rendered)
                             Text("Source").tag(MarkdownMode.source)
                         }
@@ -69,10 +87,10 @@ struct PreviewContentView: View {
                     }
                     TextZoomButtons(model: model)
                 }
-                if let document = markdown.document, model.markdownMode == .rendered {
+                if let document = markdown.document, markdownMode(for: markdown.source).wrappedValue == .rendered {
                     MarkdownView(document: document, url: markdown.source.url, model: model)
                 } else {
-                    TextPreviewView(preview: markdown.source, model: model)
+                    source(markdown.source)
                 }
             }
         case .text(let text):
@@ -80,7 +98,7 @@ struct PreviewContentView: View {
                 PreviewHeader(url: text.url) {
                     StructureLabel(text: text)
                     if text.structure?.isViewable == true {
-                        Picker("View", selection: $model.structuredMode) {
+                        Picker("View", selection: structuredMode(for: text)) {
                             Text(text.structure?.viewName ?? "").tag(StructuredMode.structured)
                             Text("Source").tag(StructuredMode.source)
                         }
@@ -92,7 +110,7 @@ struct PreviewContentView: View {
                     }
                     TextZoomButtons(model: model)
                 }
-                switch model.structuredMode == .structured ? text.structure : nil {
+                switch structuredMode(for: text).wrappedValue == .structured ? text.structure : nil {
                 case .json(let root)?:
                     JSONOutlineView(id: text.id, root: root, zoom: model.textZoom, text: text.text,
                                     registerFocusView: { model.previewFocusView = $0 })
@@ -100,7 +118,7 @@ struct PreviewContentView: View {
                     CSVTableView(id: text.id, table: table, zoom: model.textZoom,
                                  registerFocusView: { model.previewFocusView = $0 })
                 default:
-                    TextPreviewView(preview: text, model: model)
+                    source(text)
                 }
             }
         case .image(let image):

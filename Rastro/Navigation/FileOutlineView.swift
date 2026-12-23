@@ -21,6 +21,61 @@ final class FileOutlineView: NSOutlineView {
         }
     }
 
+    // MARK: Hover
+
+    private var hoverArea: NSTrackingArea?
+    /// Where the pointer is, in window coordinates; nil when it isn't over the list. Kept so the
+    /// row under a still pointer is right after scrolling or when rows come and go.
+    private var hoverLocation: NSPoint?
+    private weak var hoveredCell: FileCellView?
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let hoverArea { removeTrackingArea(hoverArea) }
+        let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeInActiveApp, .inVisibleRect], owner: self)
+        addTrackingArea(area)
+        hoverArea = area
+        refreshHover()
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        super.mouseEntered(with: event)
+        if event.trackingArea === hoverArea { hover(at: event.locationInWindow) }
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        super.mouseMoved(with: event)
+        hover(at: event.locationInWindow)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        super.mouseExited(with: event)
+        if event.trackingArea === hoverArea { hover(at: nil) }
+    }
+
+    override func layout() {
+        super.layout()
+        refreshHover()
+    }
+
+    /// `location` is in window coordinates.
+    func hover(at location: NSPoint?) {
+        hoverLocation = location
+        refreshHover()
+    }
+
+    func refreshHover() {
+        var cell: FileCellView?
+        if let hoverLocation {
+            let point = convert(hoverLocation, from: nil)
+            let row = visibleRect.contains(point) ? row(at: point) : -1
+            if row >= 0 { cell = view(atColumn: 0, row: row, makeIfNecessary: false) as? FileCellView }
+        }
+        if cell !== hoveredCell { hoveredCell?.isHovered = false }
+        cell?.isHovered = true
+        hoveredCell = cell
+    }
+
     override func keyDown(with event: NSEvent) {
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.numericPad, .function])
         switch (event.specialKey, flags) {
@@ -66,7 +121,7 @@ final class FileOutlineView: NSOutlineView {
     }
 }
 
-/// Icon, name, badges and, for Git folders, a pin. The marks are symbols, so they don't rely on color
+/// Icon, name, badges and, for pinned folders and the folder under the pointer, a pin. The marks are symbols, so they don't rely on color
 /// alone: a branch on the folder icon marks a Git repository root, an arrow a symbolic link, a
 /// triangle a broken one, and a filled pin a pinned folder.
 final class FileCellView: NSTableCellView {
@@ -78,6 +133,11 @@ final class FileCellView: NSTableCellView {
     private let linkBadge = NSImageView()
     private let badges = NSStackView()
     private var isPinned: Bool?
+    /// A pinned folder always shows its pin; other folders only under the pointer. A pin that
+    /// isn't showing keeps its place, so names don't move, and stays available to VoiceOver.
+    var isHovered = false {
+        didSet { updatePinVisibility() }
+    }
     var onTogglePin: (() -> Void)?
 
     /// The pin's accent color would vanish on the selection's.
@@ -99,6 +159,7 @@ final class FileCellView: NSTableCellView {
         pinButton.imageScaling = .scaleProportionallyDown
         pinButton.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 11, weight: .regular)
         pinButton.refusesFirstResponder = true
+        pinButton.alphaValue = 0
         pinButton.target = self
         pinButton.action = #selector(togglePin(_:))
         for (badge, size) in [(linkBadge, 12), (pinButton, 18)] as [(NSView, CGFloat)] {
@@ -133,11 +194,20 @@ final class FileCellView: NSTableCellView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        isHovered = false
+    }
+
     @objc private func togglePin(_ sender: Any?) { onTogglePin?() }
+
+    private func updatePinVisibility() {
+        pinButton.alphaValue = isPinned == true || isHovered ? 1 : 0
+    }
 
     private func updatePinColor() {
         pinButton.contentTintColor = backgroundStyle == .emphasized ? .alternateSelectedControlTextColor
-            : isPinned == true ? .controlAccentColor : .tertiaryLabelColor
+            : isPinned == true ? .controlAccentColor : .secondaryLabelColor
     }
 
     /// `isPinned` is nil for rows without a pin.
@@ -145,6 +215,7 @@ final class FileCellView: NSTableCellView {
     func configure(_ node: FileNode, isPinned: Bool?) {
         self.isPinned = isPinned
         pinButton.isHidden = isPinned == nil
+        updatePinVisibility()
         if node.isMessage {
             icon.image = nil
             label.stringValue = node.message

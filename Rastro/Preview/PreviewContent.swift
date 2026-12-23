@@ -12,6 +12,9 @@ struct TextPreview: Sendable, Identifiable {
     var structure: TextStructure?
     /// Syntax colors for source code; empty when the language isn't known.
     var syntax: [SyntaxToken] = []
+    /// For a committed file, the whole file with what the commit changed marked, removed lines
+    /// included; shown in place of the plain text. nil when there is nothing to mark.
+    var changes: DiffPreview?
 
     var isTruncated: Bool { Int64(displayedBytes) < totalBytes }
     var lineCount: Int { lineStarts.count }
@@ -27,7 +30,7 @@ enum TextStructure: Sendable {
 
 struct MarkdownPreview: Sendable, Identifiable {
     var id: UUID { source.id }
-    let source: TextPreview
+    var source: TextPreview
     /// nil when the file is too large (or truncated) to render; the source is shown instead.
     let document: MarkdownDocument?
 }

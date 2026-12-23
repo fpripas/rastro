@@ -301,6 +301,69 @@ struct GitHistoryTests {
         #expect(localDiff.addedCount == 2)
     }
 
+    @Test func aCommittedFileMarksItsChanges() async throws {
+        let fixture = try await GitFixture.make()
+        let dir = try TemporaryDirectory()
+        let lines = (1...60).map { "let line\($0) = \"\($0)\"" }
+        let repo = try fixture.makeRepository(at: dir.url.appending(path: "repo"), files: [
+            "a.swift": lines.joined(separator: "\n") + "\n", "b.md": "# B\n\nold\n", "c.json": "{\"a\": 1}\n", "gone.txt": "g\n",
+            "crlf.txt": "one\r\ntwo\r\n", "bom.txt": "\u{FEFF}one\ntwo", "moved.txt": "same\ntext\n",
+        ], message: "Add")
+        var edited = lines
+        edited[49] = "/* new"
+        edited.insert("   comment */", at: 50)
+        try fixture.write(["a.swift": edited.joined(separator: "\n") + "\n", "b.md": "# B\n\nnew\n", "c.json": "{\"a\": 2}\n",
+                           "crlf.txt": "one\r\nTWO\r\n", "bom.txt": "\u{FEFF}one\nTWO"], in: repo)
+        try Data([0x63, 0x61, 0x66, 0xE9, 0x0A]).write(to: repo.appending(path: "latin.txt")) // "café" in Latin-1
+        try fixture.run(["rm", "-q", "gone.txt"], in: repo)
+        try fixture.run(["mv", "moved.txt", "moved to.txt"], in: repo)
+        try fixture.commitAll(in: repo, message: "Edit")
+
+        let inspector = fixture.inspector
+        guard case .repository(let summary) = await inspector.state(for: repo) else {
+            Issue.record("Expected a repository")
+            return
+        }
+        let commit = try #require(try await inspector.history(GitHistoryRequest(location: summary.location, limit: 1, followRenames: true)).get().commits.first)
+        let files = try await inspector.commitFiles(GitCommitFilesRequest(location: summary.location, hash: commit.hash, isPartialClone: false)).get().files
+        func file(_ path: String) async throws -> GitRevisionContent {
+            let file = try #require(files.first { $0.path == path })
+            return await inspector.revision(GitRevisionRequest(target: repo.appending(path: path), location: summary.location,
+                                                               commit: commit.applied(to: file), kind: .file))
+        }
+
+        guard case .file(.text(let swift)) = try await file("a.swift") else { Issue.record("Expected text"); return }
+        let changes = try #require(swift.changes)
+        #expect(changes.isWholeFile)
+        #expect(changes.rows.count == 62, "60 lines, one replaced by two")
+        #expect(!changes.rows.contains { $0.kind == .gap || $0.kind == .note })
+        #expect(changes.removedCount == 1 && changes.addedCount == 2)
+        #expect(zip(changes.rows, changes.texts).filter { $0.0.kind != .removed }.map(\.1) == edited)
+        // Colors follow their lines past the removed one, and a comment over two lines stays one.
+        let text = changes.text as NSString
+        #expect(changes.syntax.count > 60)
+        #expect(changes.syntax.filter { $0.kind == .comment }.map { text.substring(with: $0.range) } == ["/* new", "   comment */"])
+        #expect(changes.syntax.last.map { text.substring(with: $0.range) } == "\"60\"")
+
+        guard case .file(.markdown(let markdown)) = try await file("b.md") else { Issue.record("Expected Markdown"); return }
+        #expect(markdown.document != nil, "still renders")
+        #expect(markdown.source.changes?.texts == ["# B", "", "old", "new"])
+        guard case .file(.text(let json)) = try await file("c.json") else { Issue.record("Expected text"); return }
+        #expect(json.structure != nil && json.changes != nil)
+        for path in ["crlf.txt", "bom.txt"] {
+            guard case .file(.text(let text)) = try await file(path) else { Issue.record("Expected text"); return }
+            #expect(text.changes?.addedCount == 1, "\(path)")
+        }
+
+        // Deleted: only the lines it lost. Nothing to mark, or not UTF-8: the plain file.
+        guard case .diff(let deleted) = try await file("gone.txt") else { Issue.record("Expected a diff"); return }
+        #expect(deleted.removedCount == 1)
+        for path in ["moved to.txt", "latin.txt"] {
+            guard case .file(.text(let text)) = try await file(path) else { Issue.record("Expected text"); return }
+            #expect(text.changes == nil, "\(path)")
+        }
+    }
+
     @Test func largeCommittedFilesAreCut() async throws {
         let fixture = try await GitFixture.make()
         let dir = try TemporaryDirectory()

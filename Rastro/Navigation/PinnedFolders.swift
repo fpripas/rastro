@@ -1,7 +1,7 @@
 import Combine
 import Foundation
 
-/// The Git folders the user pinned, kept as paths in the app's own preferences. Nothing is
+/// The folders the user pinned, kept as paths in the app's own preferences. Nothing is
 /// written in the folders. Every window shares one list.
 @MainActor
 @Observable

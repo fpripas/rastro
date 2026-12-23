@@ -84,7 +84,7 @@ struct NavigationBar: View {
             ShortcutButton(title: "Home", systemImage: "house", isSelected: current == .home,
                            style: style(current == .home), help: "Go to your home folder (⇧⌘H)") { model.goHome() }
             ShortcutButton(title: "Pinned", systemImage: "pin", isSelected: current == .pinned,
-                           style: style(current == .pinned), help: "Show pinned Git folders") { model.goToPinned() }
+                           style: style(current == .pinned), help: "Show pinned folders") { model.goToPinned() }
             Spacer(minLength: 0)
             ShortcutButton(title: "Collapse All Folders", systemImage: "rectangle.compress.vertical", isSelected: false,
                            style: .icon, help: "Collapse All Folders") { model.tree.collapseAllFolders() }

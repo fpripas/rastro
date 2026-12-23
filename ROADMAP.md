@@ -74,8 +74,9 @@ Exit: each item works with the mouse, the keyboard and VoiceOver; unit tests cov
 Done: everything above. Unit tests cover math extraction, HTML, anchors, rendering, table widths, the link policy, the trail and the model's link handling, the hidden renderer, the highlighter, JSON and CSV parsing and views, and Open With; the non-invasive tests pass. KaTeX and Mermaid are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). See the [v0.2.0 release notes](docs/releases/v0.2.0.md) for the full list of changes.
 
 ## Next release
-- Git folders have their own icon and a pin; Pinned joins Locations and Home at the top of the navigation pane.
+- Git folders have their own icon. Any folder can be pinned; Pinned joins Locations and Home at the top of the navigation pane.
 - The inspector lists a folder's commits and the files each one changed; a file opens its diff and is found in the file list.
+- A committed file is shown whole with the commit's changes marked in place.
 
 ## Later, if justified by user demand
 - Richer preview types, and more languages for syntax highlighting.

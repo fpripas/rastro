@@ -25,11 +25,13 @@ enum MarkdownMode: String, Hashable {
 }
 
 /// One back/forward history step: where the navigation pane was rooted, what was selected,
-/// and which folders were expanded.
+/// which folders were expanded and how far it was scrolled.
 struct HistoryEntry {
     var scope: Scope
     var selection: URL?
     var expanded: [URL] = []
+    /// nil to show the selection wherever it is, or the top.
+    var scroll: CGFloat?
 }
 
 /// Commits for the file or folder the Git section describes. `key` changes with the item and with HEAD.
@@ -133,6 +135,9 @@ final class BrowserModel: FileTreeControllerDelegate {
     private(set) var locations: [Location] = []
     var markdownMode: MarkdownMode = .rendered
     var structuredMode: StructuredMode = .structured
+    /// The same choices for a committed file, whose source marks what the commit changed.
+    var revisionMarkdownMode: MarkdownMode = .source
+    var revisionStructuredMode: StructuredMode = .source
     /// Text size for Markdown, plain text and diffs; kept until the app quits.
     private(set) var textZoom: Double = 1
     var isInspectorPresented = true
@@ -156,7 +161,7 @@ final class BrowserModel: FileTreeControllerDelegate {
         }
     }
 
-    /// Pinned Git folders, shared by every window.
+    /// Pinned folders, shared by every window.
     let pins: PinnedFolders
 
     @ObservationIgnored let tree = FileTreeController()
@@ -167,6 +172,9 @@ final class BrowserModel: FileTreeControllerDelegate {
     @ObservationIgnored weak var previewFocusView: NSView?
 
     @ObservationIgnored private var history = NavigationHistory<HistoryEntry>()
+    /// Locations, Home and Pinned as they were last left, to come back to.
+    @ObservationIgnored private var places: [Scope: HistoryEntry] = [:]
+    @ObservationIgnored private let placeScopes: Set<Scope>
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let remembersFolder: Bool
     @ObservationIgnored private let loadPreview: PreviewLoading
@@ -212,6 +220,7 @@ final class BrowserModel: FileTreeControllerDelegate {
         self.pins = pins ?? PinnedFolders(defaults: defaults)
         self.remembersFolder = remembersFolder
         self.homeURL = homeURL
+        placeScopes = [.locations, .pinned, .folder(homeURL)]
         self.loadPreview = loadPreview
         self.loadMetadata = loadMetadata
         self.loadApplications = loadApplications
@@ -224,6 +233,7 @@ final class BrowserModel: FileTreeControllerDelegate {
         self.scope = initialScope
         history.visit(HistoryEntry(scope: initialScope))
         tree.delegate = self
+        tree.alwaysKeptScopes = placeScopes
         tree.setShowsHiddenFiles(showHiddenFiles)
         tree.setPinned(self.pins.folders)
         pinsObserver = self.pins.changes.sink { [weak self] folders in
@@ -280,10 +290,22 @@ final class BrowserModel: FileTreeControllerDelegate {
 
     var canGoToParent: Bool { scope.folderURL != nil }
 
+    /// Locations, Home and Pinned come back as they were left, with `selection` selected instead
+    /// when given; any other folder starts closed.
     func navigate(to newScope: Scope, selecting selection: URL? = nil) {
         saveCurrentEntry()
-        history.visit(HistoryEntry(scope: newScope, selection: selection))
-        apply(history.current!)
+        var entry = places[newScope] ?? HistoryEntry(scope: newScope)
+        if let selection {
+            entry.selection = selection
+            entry.scroll = nil
+        }
+        history.visit(entry)
+        apply(entry)
+    }
+
+    /// For the navigation bar and its menu items: nothing to do when already there.
+    private func goToPlace(_ place: Scope) {
+        if scope != place { navigate(to: place) }
     }
 
     func goBack() {
@@ -319,7 +341,7 @@ final class BrowserModel: FileTreeControllerDelegate {
         }
     }
 
-    func goHome() { navigate(to: .folder(homeURL)) }
+    func goHome() { goToPlace(.folder(homeURL)) }
 
     /// Which button of the navigation bar matches where the window is, if any.
     var currentShortcut: ScopeShortcut? {
@@ -330,23 +352,30 @@ final class BrowserModel: FileTreeControllerDelegate {
         }
     }
 
-    func goToLocations() { navigate(to: .locations) }
-    func goToPinned() { navigate(to: .pinned) }
+    func goToLocations() { goToPlace(.locations) }
+    func goToPinned() { goToPlace(.pinned) }
 
     // MARK: Pinned folders
 
     var isTargetPinned: Bool { target.map(pins.contains) ?? false }
 
-    /// Repository roots can be pinned; anything pinned can be unpinned.
+    /// Any folder can be pinned, but not a package; anything pinned can be unpinned.
     var canTogglePin: Bool {
         if isTargetPinned { return true }
-        guard let location = currentGitLocation else { return false }
-        return location.isFolder && location.relativePath == "."
+        guard case .loaded(.directory(let folder)) = preview else { return false }
+        return !folder.isPackage
     }
 
     func togglePin() {
         guard canTogglePin, let target else { return }
-        pins.toggle(target)
+        togglePin(of: target)
+    }
+
+    /// Pinning a folder shows it in Pinned, in this window; unpinning goes nowhere.
+    private func togglePin(of url: URL) {
+        pins.toggle(url)
+        guard pins.contains(url) else { return }
+        if scope == .pinned { select(url) } else { navigate(to: .pinned, selecting: url) }
     }
 
     /// Go to Folder: a folder becomes the scope; a file is selected inside its folder.
@@ -943,7 +972,9 @@ final class BrowserModel: FileTreeControllerDelegate {
     // MARK: History
 
     private func saveCurrentEntry() {
-        history.replaceCurrent(HistoryEntry(scope: scope, selection: selection, expanded: tree.expandedURLs()))
+        let entry = HistoryEntry(scope: scope, selection: selection, expanded: tree.expandedURLs(), scroll: tree.scrollOffset)
+        history.replaceCurrent(entry)
+        if placeScopes.contains(scope) { places[scope] = entry }
     }
 
     private func apply(_ entry: HistoryEntry) {
@@ -955,7 +986,7 @@ final class BrowserModel: FileTreeControllerDelegate {
         selection = entry.selection
         historyCanGoBack = history.canGoBack
         historyCanGoForward = history.canGoForward
-        tree.setScope(entry.scope, selecting: entry.selection, expanded: entry.expanded)
+        tree.setScope(entry.scope, selecting: entry.selection, expanded: entry.expanded, scroll: entry.scroll)
         refreshTarget(resetContent: true)
     }
 
@@ -976,7 +1007,7 @@ final class BrowserModel: FileTreeControllerDelegate {
         refreshTarget(resetContent: true)
     }
 
-    func fileTree(_ tree: FileTreeController, didTogglePinOf url: URL) { pins.toggle(url) }
+    func fileTree(_ tree: FileTreeController, didTogglePinOf url: URL) { togglePin(of: url) }
 
     func fileTree(_ tree: FileTreeController, didOpenFolder url: URL) {
         navigate(to: .folder(url))
