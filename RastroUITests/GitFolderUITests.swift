@@ -12,10 +12,10 @@ final class GitFolderUITests: XCTestCase {
         dir = try TemporaryDirectory("GitUITests")
         try dir.file("plain/note.txt", "n\n")
         try dir.file("repo/README.md", "# Repo\n")
-        try dir.file("repo/src/main.swift", "let value = 1\n")
+        try dir.file("repo/src/main.swift", "// One\nlet value = 1\n")
         try git("init", "-q")
         try commit("First commit")
-        try dir.file("repo/src/main.swift", "let value = 2\n")
+        try dir.file("repo/src/main.swift", "// One\nlet value = 2\n")
         try commit("Change the value")
 
         app = XCUIApplication()
@@ -75,17 +75,20 @@ final class GitFolderUITests: XCTestCase {
         app.launch()
         XCTAssertTrue(row("repo").waitForExistence(timeout: 10))
 
-        // Pinning is one click, doesn't select the folder, and is offered only for Git folders.
-        XCTAssertFalse(button("Pin “plain”").exists)
+        // Any folder can be pinned; pinning goes to Pinned, with the folder selected.
+        row("plain").hover()
+        button("Pin “plain”").click()
+        XCTAssertTrue(row("repo").waitForNonExistence(timeout: 5))
+        XCTAssertEqual(app.windows.firstMatch.title, "Pinned")
+        XCTAssertTrue(row("plain").exists)
+        app.typeKey(.leftArrow, modifierFlags: .command)
+        XCTAssertTrue(row("repo").waitForExistence(timeout: 5))
+        row("repo").hover()
         button("Pin “repo”").click()
         XCTAssertTrue(button("Unpin “repo”").waitForExistence(timeout: 5))
-        XCTAssertFalse(text("Commits in repo").exists)
-        app.buttons["Pinned"].click()
-        XCTAssertTrue(row("plain").waitForNonExistence(timeout: 5))
         XCTAssertEqual(app.windows.firstMatch.title, "Pinned")
 
         // The folder's commits, then one commit's files.
-        row("repo").click()
         XCTAssertTrue(text("Commits in repo").waitForExistence(timeout: 10))
         let commit = button("Change the value")
         XCTAssertTrue(commit.waitForExistence(timeout: 5))
@@ -102,10 +105,18 @@ final class GitFolderUITests: XCTestCase {
         file.click()
         let diff = app.textViews["Changes"]
         XCTAssertTrue(diff.waitForExistence(timeout: 5))
-        XCTAssertEqual(diff.value as? String, "let value = 1\nlet value = 2")
+        XCTAssertEqual(diff.value as? String, "// One\nlet value = 1\nlet value = 2")
         XCTAssertTrue(row("main.swift").waitForExistence(timeout: 5))
         XCTAssertTrue(text("Commits in repo").exists)
         XCTAssertTrue(file.exists)
+
+        // File shows the whole file, with the change marked in it.
+        app.radioButtons["File"].click()
+        let whole = app.textViews["File with changes"]
+        XCTAssertTrue(whole.waitForExistence(timeout: 5))
+        XCTAssertEqual(whole.value as? String, "// One\nlet value = 1\nlet value = 2")
+        app.radioButtons["Changes"].click()
+        XCTAssertTrue(diff.waitForExistence(timeout: 5))
 
         // Clicking the file in the list, already selected there, shows its own details.
         row("main.swift").click()
@@ -113,6 +124,7 @@ final class GitFolderUITests: XCTestCase {
         XCTAssertTrue(diff.waitForNonExistence(timeout: 5))
         XCTAssertTrue(text("History").waitForExistence(timeout: 5))
 
+        row("repo").hover()
         button("Unpin “repo”").click()
         XCTAssertTrue(row("repo").waitForNonExistence(timeout: 5))
     }

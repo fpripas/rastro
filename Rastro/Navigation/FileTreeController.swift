@@ -26,9 +26,20 @@ final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineView
     private(set) var scope: Scope = .locations
     private(set) var root: FileNode
     private var locations: [Location] = []
+    private var pinnedFolders: [URL] = []
     private var pinned: [FileItem] = []
     private var pinnedKeys: Set<String> = []
+    /// Pinned folders known to be repository roots, for their icon.
+    private var pinnedRepositories: Set<String> = []
+    private var pinnedChecks: [Task<Void, Never>] = []
     private(set) var showsHiddenFiles = false
+
+    /// Trees of the scopes left behind, most recent last, so going back to one shows it at once as
+    /// it was. Nothing in them is watched; they are refreshed when shown again.
+    private var keptTrees: [(scope: Scope, root: FileNode)] = []
+    /// Scopes whose tree is kept however many others are visited.
+    var alwaysKeptScopes: Set<Scope> = []
+    static let maximumOtherKeptTrees = 5
 
     private var pendingExpansion: Set<String> = []
     private var pendingSelection: String?
@@ -83,9 +94,17 @@ final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineView
         scrollView.hasHorizontalScroller = false
         scrollView.autohidesScrollers = true
         scrollView.drawsBackground = false
+        scrollView.contentView.postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(self, selector: #selector(didScroll(_:)), name: NSView.boundsDidChangeNotification,
+                                               object: scrollView.contentView)
     }
 
-    deinit { openWithTask?.cancel() }
+    deinit {
+        openWithTask?.cancel()
+        pinnedChecks.forEach { $0.cancel() }
+    }
+
+    @objc private func didScroll(_ notification: Notification) { outlineView.refreshHover() }
 
     // MARK: Public API
 
@@ -130,34 +149,49 @@ final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineView
 
     func setLocations(_ newLocations: [Location]) {
         locations = newLocations
-        guard case .locations = scope else { return }
-        replaceTopLevel { existing in
-            newLocations.map { location in
-                if let node = existing[location.id], case .location(let old) = node.kind, old == location { return node }
-                return FileNode(kind: .location(location), item: location.item, parent: root)
-            }
-        }
+        if case .locations = scope { replaceTopLevel() }
     }
 
     /// Updates the pin on every row shown and, in Pinned, the list itself.
     func setPinned(_ folders: [URL]) {
+        pinnedFolders = folders
+        // A folder pinned from the list already has its icon there; the rest are checked below.
+        for folder in folders where visibleNode(for: folder.pathKey)?.item.isGitRepository == true {
+            pinnedRepositories.insert(folder.pathKey)
+        }
+        showPinned()
+        checkPinnedRepositories()
+    }
+
+    /// Looks for each pinned folder's `.git` off the main actor, one task each so that a slow
+    /// volume holds up only its own icon.
+    private func checkPinnedRepositories() {
+        pinnedChecks.forEach { $0.cancel() }
+        pinnedChecks = pinnedFolders.map { folder in
+            let key = folder.pathKey
+            return Task.detached(priority: .utility) { [weak self] in
+                let isRepository = GitRootMarker.isRepositoryRoot(folderPath: key)
+                guard !Task.isCancelled else { return }
+                await self?.setPinnedRepository(key, isRepository)
+            }
+        }
+    }
+
+    private func setPinnedRepository(_ key: String, _ isRepository: Bool) {
+        guard pinnedRepositories.contains(key) != isRepository else { return }
+        if isRepository { pinnedRepositories.insert(key) } else { pinnedRepositories.remove(key) }
+        showPinned()
+    }
+
+    private func showPinned() {
         // Folders that share a name also show the folder they are in.
-        pinned = zip(folders, DocumentTrailBar.names(for: folders)).map { url, name in
+        pinned = zip(pinnedFolders, DocumentTrailBar.names(for: pinnedFolders)).map { url, name in
             var item = FileItem(url: url, name: name, isDirectory: true)
-            item.isGitRepository = true
+            item.isGitRepository = pinnedRepositories.contains(url.pathKey)
             return item
         }
         pinnedKeys = Set(pinned.map(\.id))
-        if case .pinned = scope {
-            replaceTopLevel { existing in
-                pinned.map { item in
-                    guard let node = existing[item.id], node.item.name == item.name else {
-                        return FileNode(kind: .entry, item: item, parent: root)
-                    }
-                    return node
-                }
-            }
-        }
+        if case .pinned = scope { replaceTopLevel() }
         for row in 0..<outlineView.numberOfRows {
             guard let node = outlineView.item(atRow: row) as? FileNode,
                   let cell = outlineView.view(atColumn: 0, row: row, makeIfNecessary: false) as? FileCellView else { continue }
@@ -165,17 +199,58 @@ final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineView
         }
     }
 
-    private func replaceTopLevel(_ makeNodes: ([String: FileNode]) -> [FileNode]) {
-        let existing = Dictionary(root.children?.map { ($0.item.id, $0) } ?? [], uniquingKeysWith: { first, _ in first })
-        root.children = makeNodes(existing)
+    private func replaceTopLevel() {
+        let old = root.children ?? []
+        root.children = topLevelNodes()
         let retained = Set((root.children ?? []).map(ObjectIdentifier.init))
-        for node in existing.values where !retained.contains(ObjectIdentifier(node)) { stopAllWork(in: node) }
+        for node in old where !retained.contains(ObjectIdentifier(node)) { stopAllWork(in: node) }
         updateDisplay(of: root)
     }
 
-    /// Re-roots the outline. Expansion and selection are restored as folders finish loading.
-    func setScope(_ newScope: Scope, selecting selection: URL?, expanded: [URL]) {
+    /// The rows of Locations or Pinned, keeping the root's current nodes for those still listed.
+    private func topLevelNodes() -> [FileNode] {
+        let existing = Dictionary(root.children?.map { ($0.item.id, $0) } ?? [], uniquingKeysWith: { first, _ in first })
+        switch scope {
+        case .locations:
+            return locations.map { location in
+                if let node = existing[location.id], case .location(let old) = node.kind, old == location { return node }
+                return FileNode(kind: .location(location), item: location.item, parent: root)
+            }
+        case .pinned:
+            return pinned.map { item in
+                guard let node = existing[item.id], node.item.name == item.name else {
+                    return FileNode(kind: .entry, item: item, parent: root)
+                }
+                node.item = item
+                return node
+            }
+        case .folder:
+            return root.children ?? []
+        }
+    }
+
+    /// How far down the outline is scrolled.
+    var scrollOffset: CGFloat { scrollView.contentView.bounds.minY }
+
+    private func keepTree() {
+        keptTrees.removeAll { $0.scope == scope }
+        guard root.children != nil else { return }
+        keptTrees.append((scope, root))
+        let others = keptTrees.indices.filter { !alwaysKeptScopes.contains(keptTrees[$0].scope) }
+        if others.count > Self.maximumOtherKeptTrees { keptTrees.remove(at: others[0]) }
+    }
+
+    private func takeKeptTree(of scope: Scope) -> FileNode? {
+        guard let index = keptTrees.firstIndex(where: { $0.scope == scope }) else { return nil }
+        return keptTrees.remove(at: index).root
+    }
+
+    /// Re-roots the outline. A scope whose tree was kept shows at once with its folders open, at
+    /// `scroll` when given; otherwise expansion and selection are restored as folders finish loading.
+    func setScope(_ newScope: Scope, selecting selection: URL?, expanded: [URL], scroll: CGFloat? = nil) {
         stopAllWork(in: root)
+        keepTree()
+        let kept = takeKeptTree(of: newScope)
         scope = newScope
         pendingExpansion = Set(expanded.map(\.pathKey))
         pendingSelection = selection?.pathKey
@@ -184,24 +259,63 @@ final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineView
             outlineView.deselectAll(nil)
             switch newScope {
             case .locations:
-                root = FileNode(kind: .root, item: FileItem(url: URL(filePath: "/"), name: String(localized: "Locations"), isDirectory: true))
-                root.children = locations.map { FileNode(kind: .location($0), item: $0.item, parent: root) }
-                root.displayChildren = root.children ?? []
+                root = kept ?? FileNode(kind: .root, item: FileItem(url: URL(filePath: "/"), name: String(localized: "Locations"), isDirectory: true))
+                root.children = topLevelNodes()
             case .pinned:
-                root = FileNode(kind: .root, item: FileItem(url: URL(filePath: "/"), name: String(localized: "Pinned"), isDirectory: true))
-                root.children = pinned.map { FileNode(kind: .entry, item: $0, parent: root) }
-                root.displayChildren = displayChildren(for: root)
+                root = kept ?? FileNode(kind: .root, item: FileItem(url: URL(filePath: "/"), name: String(localized: "Pinned"), isDirectory: true))
+                root.children = topLevelNodes()
+                checkPinnedRepositories()
             case .folder(let url):
-                root = FileNode(kind: .root, item: FileItem(url: url, name: url.lastPathComponent, isDirectory: true))
+                root = kept ?? FileNode(kind: .root, item: FileItem(url: url, name: url.lastPathComponent, isDirectory: true))
+            }
+            // Hidden files may have been shown or hidden since the tree was kept.
+            var nodes = [root]
+            while let node = nodes.popLast() {
+                node.displayChildren = displayChildren(for: node)
+                nodes.append(contentsOf: node.children ?? [])
             }
             outlineView.reloadData()
+            if kept != nil {
+                markPendingExpansion(in: root)
+                restoreExpansion(in: root)
+            }
         }
         outlineView.scroll(.zero)
 
+        if kept != nil {
+            if let key = pendingSelection, let node = visibleNode(for: key) {
+                pendingSelection = nil
+                select(node, notify: false)
+            }
+            if let scroll {
+                outlineView.tile()
+                let clipView = scrollView.contentView
+                let bounds = NSRect(origin: NSPoint(x: clipView.bounds.minX, y: scroll), size: clipView.bounds.size)
+                clipView.scroll(to: clipView.constrainBoundsRect(bounds).origin)
+                scrollView.reflectScrolledClipView(clipView)
+            }
+            refreshExpanded(in: root)
+        }
         if case .folder = newScope {
-            load(root, isRefresh: false)
+            load(root, isRefresh: root.children != nil)
         } else {
             processPending(in: root)
+        }
+    }
+
+    /// Sets which listed folders are to be open; what is inside a closed one stays as it was.
+    private func markPendingExpansion(in node: FileNode) {
+        for child in node.displayChildren where child.isExpandable {
+            child.isExpanded = pendingExpansion.remove(child.item.id) != nil
+            if child.isExpanded { markPendingExpansion(in: child) }
+        }
+    }
+
+    /// Reads again the open folders of a tree that wasn't being watched.
+    private func refreshExpanded(in node: FileNode) {
+        for child in node.displayChildren where outlineView.isItemExpanded(child) && child.children != nil {
+            load(child, isRefresh: true)
+            refreshExpanded(in: child)
         }
     }
 
@@ -608,11 +722,9 @@ final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineView
         }
     }
 
-    /// nil when the row has no pin: only Git folders can be pinned, and anything pinned unpinned.
+    /// nil when the row has no pin: files, packages and messages.
     private func isPinned(_ node: FileNode) -> Bool? {
-        guard !node.isMessage else { return nil }
-        if pinnedKeys.contains(node.item.id) { return true }
-        return node.item.isGitRepository ? false : nil
+        node.isExpandable ? pinnedKeys.contains(node.item.id) : nil
     }
 
     func outlineView(_ outlineView: NSOutlineView, shouldSelectItem item: Any) -> Bool {

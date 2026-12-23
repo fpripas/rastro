@@ -194,7 +194,10 @@ struct GitInspector: Sendable {
                 return .diff(DiffPreview(text: output.text, isTruncated: output.isTruncated))
             case .file:
                 if commit.change == .deleted {
-                    return .unavailable(String(localized: "This commit deleted the file."))
+                    // Nothing is left to show but the lines it removed.
+                    let output = try await runner.run(GitRevision.commitDiffCommand(commit), in: root)
+                    guard output.succeeded else { return .unavailable(Self.revisionMessage(for: output, isPartialClone: request.isPartialClone)) }
+                    return .diff(DiffPreview(text: output.text, isTruncated: output.isTruncated))
                 }
                 let name = request.target.deletingLastPathComponent().appending(path: (commit.path as NSString).lastPathComponent)
                 guard let limit = PreviewLoader.byteLimit(for: name) else {
@@ -208,12 +211,37 @@ struct GitInspector: Sendable {
                     total = Int64(size.text.trimmingCharacters(in: .whitespacesAndNewlines)) ?? total + 1
                 }
                 try Task.checkCancellation()
-                return .file(PreviewLoader.content(of: output.stdout, totalSize: total, url: name))
+                let content = PreviewLoader.content(of: output.stdout, totalSize: total, url: name)
+                return .file(await markingChanges(of: commit, in: content, root: root, runner: runner))
             }
         } catch let error as GitError {
             return .unavailable(Self.message(for: error))
         } catch {
             return .unavailable(Self.message(for: .cancelled))
+        }
+    }
+
+    /// A committed text file with the lines the commit changed marked. The file is returned as it
+    /// is when it isn't text, is cut short, or its changes can't be read.
+    private func markingChanges(of commit: GitCommit, in content: PreviewContent, root: URL, runner: GitRunner) async -> PreviewContent {
+        let text: TextPreview
+        switch content {
+        case .text(let value): text = value
+        case .markdown(let value): text = value.source
+        default: return content
+        }
+        guard !text.isTruncated,
+              let output = try? await runner.run(GitRevision.commitDiffCommand(commit, wholeFile: true), in: root),
+              output.exitStatus == 0, !output.isTruncated,
+              let changes = DiffPreview(wholeFile: output.text, of: text) else { return content }
+        switch content {
+        case .text(var value):
+            value.changes = changes
+            return .text(value)
+        case .markdown(var value):
+            value.source.changes = changes
+            return .markdown(value)
+        default: return content
         }
     }
 

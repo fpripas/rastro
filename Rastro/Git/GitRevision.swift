@@ -4,7 +4,7 @@ import Foundation
 /// What the middle panel shows instead of the working copy.
 struct GitRevisionRequest: Sendable, Equatable {
     enum Kind: Sendable, Equatable {
-        /// The file as it was in the commit.
+        /// The whole file as it was in the commit, with what the commit changed marked.
         case file
         /// What the commit changed in the file.
         case changes
@@ -51,6 +51,10 @@ struct DiffPreview: Sendable, Identifiable {
     let isTruncated: Bool
     /// The largest line number shown, for the width of the gutter.
     let largestLineNumber: Int
+    /// Every line of the file is here, not only those near a change.
+    private(set) var isWholeFile = false
+    /// Syntax colors for the file's own lines, in `text`; only for a whole file.
+    private(set) var syntax: [SyntaxToken] = []
 
     var isEmpty: Bool { rows.isEmpty }
     var addedCount: Int { rows.lazy.filter { $0.kind == .added }.count }
@@ -83,6 +87,47 @@ struct DiffPreview: Sendable, Identifiable {
         rows = parser.rows
         largestLineNumber = parser.largestLineNumber
         self.isTruncated = isTruncated
+    }
+
+    /// A diff made with every unchanged line in it, as the whole of `file`. nil when it changes no
+    /// lines, or when its lines aren't exactly the file's (an encoding other than UTF-8, say), so
+    /// that what is shown is always the file as committed.
+    init?(wholeFile source: String, of file: TextPreview) {
+        self.init(text: source, isTruncated: false)
+        guard rows.contains(where: { $0.kind == .added || $0.kind == .removed }) else { return nil }
+        let shown = Array(text.utf16)
+        let expected = Array(file.text.utf16)
+        var position = 0
+        var token = 0
+        var tokens: [SyntaxToken] = []
+        for row in rows where row.kind == .context || row.kind == .added {
+            var range = row.range
+            // A byte order mark is part of the first line for Git, and not of the decoded text.
+            if row.newLine == 1, range.length > 0, shown[range.location] == 0xFEFF, expected.first != 0xFEFF {
+                range = NSRange(location: range.location + 1, length: range.length - 1)
+            }
+            let end = position + range.length
+            guard end <= expected.count, shown[range.location..<NSMaxRange(range)] == expected[position..<end] else { return nil }
+            // The file's colors, moved to where its lines are among the removed ones.
+            while token < file.syntax.count, NSMaxRange(file.syntax[token].range) <= position { token += 1 }
+            var next = token
+            while next < file.syntax.count, file.syntax[next].range.location < end {
+                let part = NSIntersectionRange(file.syntax[next].range, NSRange(location: position, length: range.length))
+                if part.length > 0 {
+                    tokens.append(SyntaxToken(range: NSRange(location: part.location - position + range.location, length: part.length),
+                                              kind: file.syntax[next].kind))
+                }
+                next += 1
+            }
+            position = end
+            if position < expected.count {
+                guard expected[position] == 0x0A else { return nil }
+                position += 1
+            }
+        }
+        guard position == expected.count else { return nil }
+        isWholeFile = true
+        syntax = tokens
     }
 }
 
@@ -266,12 +311,15 @@ enum GitRevision {
     }
 
     /// What one commit changed in the file, against its first parent for merges, following a rename.
-    static func commitDiffCommand(_ commit: GitCommit) -> GitCommand {
+    /// With `wholeFile`, every unchanged line comes along.
+    static func commitDiffCommand(_ commit: GitCommit, wholeFile: Bool = false) -> GitCommand {
         var paths = [commit.path]
         if let previous = commit.previousPath, previous != commit.path { paths.append(previous) }
         return GitCommand(
-            arguments: ["show", "--format=", "-M", "--diff-merges=first-parent", commit.hash, "--"] + paths,
-            outputLimit: diffLimit, timeout: .seconds(10)
+            arguments: ["show", "--format=", "-M", "--diff-merges=first-parent"] + (wholeFile ? ["--unified=100000000"] : [])
+                + [commit.hash, "--"] + paths,
+            // Room for a file at the text limit, its line markers and as much removed text.
+            outputLimit: wholeFile ? 4 * diffLimit : diffLimit, timeout: .seconds(10)
         )
     }
 

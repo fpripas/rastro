@@ -81,7 +81,7 @@ private struct RevisionBar: View {
                     .labelsHidden()
                     .controlSize(.small)
                     .fixedSize()
-                    .help("Show what this commit changed, or the whole file as it was")
+                    .help("Show only what this commit changed, or the whole file with its changes marked")
                 }
                 Button {
                     model.showWorkingCopy()
@@ -156,6 +156,10 @@ struct DiffView: NSViewRepresentable {
             textView.show(diff, zoom: model.textZoom)
             textView.setSelectedRange(NSRange(location: 0, length: 0))
             textView.scroll(.zero)
+            // In a whole file the first change can be far down. Wait for the view to have its size.
+            if diff.isWholeFile {
+                DispatchQueue.main.async { [weak textView] in textView?.scrollToFirstChange() }
+            }
         } else if coordinator.shownZoom != model.textZoom {
             coordinator.shownZoom = model.textZoom
             textView.keepingTopLine { textView.show(diff, zoom: model.textZoom) }
@@ -206,6 +210,7 @@ final class DiffTextView: NSTextView, @preconcurrency NSAccessibilityCustomRotor
         rows = diff.rows
         let hasChangedLines = rows.contains { $0.kind == .added || $0.kind == .removed }
         setAccessibilityCustomRotors(hasChangedLines ? [changedLinesRotor] : [])
+        setAccessibilityLabel(diff.isWholeFile ? String(localized: "File with changes") : String(localized: "Changes"))
         setAccessibilityHelp(hasChangedLines ? String(localized: "Use the Changed lines rotor to read additions and removals with their line numbers.") : nil)
         metrics = Metrics(zoom: zoom, largestLineNumber: diff.largestLineNumber)
         let paragraph = NSMutableParagraphStyle()
@@ -221,6 +226,7 @@ final class DiffTextView: NSTextView, @preconcurrency NSAccessibilityCustomRotor
         storage.setAttributedString(NSAttributedString(string: diff.text, attributes: [
             .font: metrics.font, .foregroundColor: NSColor.textColor, .paragraphStyle: paragraph,
         ]))
+        SyntaxTheme.applyColors(diff.syntax, to: storage)
         for row in diff.rows {
             switch row.kind {
             case .note:
@@ -234,6 +240,18 @@ final class DiffTextView: NSTextView, @preconcurrency NSAccessibilityCustomRotor
         }
         storage.endEditing()
         needsDisplay = true
+    }
+
+    /// Puts the first changed line a quarter of the way down, unless it already shows.
+    func scrollToFirstChange() {
+        guard let layoutManager, let textContainer, let scrollView = enclosingScrollView,
+              let row = rows.first(where: { $0.kind == .added || $0.kind == .removed }),
+              let line = rowBounds(row, length: (string as NSString).length, layoutManager: layoutManager, textContainer: textContainer)
+        else { return }
+        let height = scrollView.contentView.bounds.height
+        let top = line.minY + textContainerOrigin.y
+        guard top + line.height > height else { return }
+        scroll(NSPoint(x: 0, y: max(0, top - height / 4)))
     }
 
     func rotor(_ rotor: NSAccessibilityCustomRotor, resultFor searchParameters: NSAccessibilityCustomRotor.SearchParameters)
