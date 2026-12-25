@@ -2,6 +2,10 @@
 
 **Every file has a story.**
 
+A free Mac app for reading files, with each file's Git history beside it. Built for people who work with AI agents.
+
+![Rastro showing additions and deletions from a selected Git commit alongside the file history](docs/screenshots/rastro-git-diff.png)
+
 A fast, native, open-source macOS file explorer with rich previews and Git awareness. No workspaces. No clutter. Just your files.
 
 ## Install
@@ -23,6 +27,12 @@ Rastro is designed for developers, founders, knowledge-base users and anyone exp
 ![Rastro showing a three-document Markdown breadcrumb trail above the rendered shore checklist](docs/screenshots/v0.2.0/markdown-navigation.png)
 
 ![Rastro displaying coastal survey observations as a CSV table with numbered rows and column headers](docs/screenshots/v0.2.0/csv-preview.png)
+
+## What Rastro doesn't do
+- **Edit or manage files.** You can't edit, move, rename or delete anything in Rastro. Open the file in another app for that.
+- **Change repositories.** No staging, commits, pushes or fetches.
+- **Search for files by name.** You can go straight to a path with Cmd+Shift+G.
+- **Update itself.** Rastro never checks for new versions. To hear about them, choose **Watch → Custom → Releases** on GitHub.
 
 ## Philosophy
 - **Filesystem first.** No project setup, imports or workspaces.
